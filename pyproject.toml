@@ -1,0 +1,19 @@
+[project]
+name = "fundsxml-knowledge"
+version = "0.1.0"
+description = "Generates the FundsXML knowledge pack: the schema as JSON for tools and AI agents"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+fundsxml-knowledge = "fundsxml_knowledge.__main__:main"
+fundsxml-knowledge-diff = "fundsxml_knowledge.diff:main"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["fundsxml_knowledge"]

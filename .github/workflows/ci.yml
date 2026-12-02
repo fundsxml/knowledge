@@ -1,0 +1,40 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 5 * * 1"  # weekly, picks up schema changes
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    env:
+      FUNDSXML_SCHEMA: ${{ github.workspace }}/schema
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: fundsxml/schema
+          path: schema
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tests
+        run: python -m unittest -v
+      - name: Build packs (schema master and latest release tag)
+        run: |
+          python -m fundsxml_knowledge
+          latest=$(git -C schema tag --list '[0-9]*' --sort=-version:refname | head -1)
+          python -m fundsxml_knowledge --git-ref "$latest"
+          echo "LATEST=$latest" >> "$GITHUB_ENV"
+      - name: Changes since the latest release
+        run: |
+          new=$(ls dist/*.json | grep -v "$LATEST" | head -1)
+          python -m fundsxml_knowledge.diff "dist/fundsxml-knowledge-$LATEST.json" "$new" | tee dist/changes.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fundsxml-knowledge
+          path: dist/
