@@ -12,7 +12,10 @@ Costs appear in four places; pick by what is reported:
 | Accrued fees in the portfolio (a liability the fund holds) | a position of asset type `FE`: `/FundsXML4/Funds/Fund/FundDynamicData/Portfolios/Portfolio/Positions/Position/Fee` |
 | Costs of a single trade | `/FundsXML4/Funds/Fund/FundDynamicData/Portfolios/Portfolio/Transactions/Transaction/Expenses` |
 
-`/FundsXML4/Funds/Fund/SingleFund/ShareClasses/ShareClass/Fees/Fee/Type` and `PayReceive` are required.
+`/FundsXML4/Funds/Fund/SingleFund/ShareClasses/ShareClass/Fees/Fee/Type` and `PayReceive` are required. `Type` is free text (the wording of the prospectus). Since 4.2.12 the optional
+`/FundsXML4/Funds/Fund/SingleFund/ShareClasses/ShareClass/Fees/Fee/ListedType` gives the kind as a code:
+`MANAGEMENT`, `PERFORMANCE`, `ALL_IN`, `ADMINISTRATION`, `CUSTODY`, `DISTRIBUTION`, `SUBSCRIPTION`, `REDEMPTION`,
+`CONVERSION` or `OTHER`. Deliver it whenever the kind is known; readers of older documents have to interpret `Type`.
 
 The cost figures of the regulatory templates (EMT ex-ante and ex-post costs, PRIIPs cost tables) are reported in
 the templates themselves, e.g. below `/FundsXML4/RegulatoryReportings/DirectReporting/EMT_V4_3`; they are
