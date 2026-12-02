@@ -90,9 +90,19 @@ Other clients take `{"command": "/path/to/knowledge/.venv/bin/fundsxml-mcp", "ar
 | `find_element` | Where does a value go? Words in English or German against names and documentation; copies of the same field are grouped, the core model ranks before template copies. |
 | `describe` | What is allowed at this path? Type, cardinality, choice, codes, facets, documentation, `@since`/`@deprecated`, attributes, children, `key`/`keyref`, datapoints. A unique tail (`Position/Future/InitialMargin`) is enough; a wrong path returns the nearest existing one. |
 | `map_field` | Datapoint ↔ element: `TPT 12`, `EMT 00096`, `EET 31060` (as a range), or all datapoints of a path. |
+| `modelling_guide` | How FundsXML models references, currencies, umbrellas, look-through, core vs templates, versions: curated rules from `rules/`. |
+| `changes` | What a schema version added (or everything since a version), with CHANGELOG sections, and what is deprecated. |
+| `skeleton` | A minimal document with the required elements and the way to the paths you name, placeholder values of the right types. |
 
 The server does not read or validate documents; use an XSD 1.1 validator, or `fxt-cli mcp`
 ([FreeXmlToolkit](https://github.com/karlkauc/FreeXmlToolkit)) next to it.
+
+## Modelling rules
+
+`rules/*.md` hold short, curated rules for what the element documentation alone does not explain (look-through,
+references, currencies, …). Each file has a front matter with `title` and `keywords`; the generator puts them into the
+pack with the `/FundsXML4/…` paths they name, and marks paths that a schema version does not have. A test fails when
+a rule names a path the current schema lacks, so the rules stay in step with the schema.
 
 ## Releases
 

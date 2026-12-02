@@ -1,0 +1,77 @@
+"""Expected answers for the parity test of a port (FreeXmlToolkit's FundsXmlKnowledge).
+
+    python scripts/parity.py PACK [--calls OLD.json] > knowledge-parity.json
+
+Runs every call through lookup.py on PACK. --calls reuses the call list of an earlier file; the calls below are
+added when missing. A port answers each call and compares its JSON with 'result'.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from fundsxml_knowledge.lookup import Knowledge, load_pack  # noqa: E402
+
+POS = "/FundsXML4/Funds/Fund/FundDynamicData/Portfolios/Portfolio/Positions/Position"
+EXTRA = [
+    ("guide", {"topic": None}),
+    ("guide", {"topic": "look-through"}),
+    ("guide", {"topic": "Dachfonds Durchschau"}),
+    ("guide", {"topic": "Währung Betrag"}),
+    ("guide", {"topic": "where does the ISIN of a position go"}),
+    ("guide", {"topic": "xyzzy"}),
+    ("changes", {"version": None, "since": None, "limit": 60}),
+    ("changes", {"version": None, "since": "4.2.9", "limit": 5}),
+    ("changes", {"version": "4.2.11", "since": None, "limit": 60}),
+    ("changes", {"version": "9.9", "since": None, "limit": 60}),
+    ("skeleton", {"include": []}),
+    ("skeleton", {"include": ["/FundsXML4/RegulatoryReportings/DirectReporting/EMT_V4_3"]}),
+    ("skeleton", {"include": ["ShareClass/Prices/Price/NavPrice",
+                              "Fund/FundDynamicData/TotalAssetValues/TotalAssetValue/TotalNetAssetValue"]}),
+    ("skeleton", {"include": [POS + "/TotalValue", "/FundsXML4/AssetMasterData/Asset"]}),
+    ("skeleton", {"include": [POS]}),
+    ("skeleton", {"include": ["/FundsXML4/Funds/Fund/Subfunds/Subfund/ShareClasses/ShareClass"]}),
+    ("skeleton", {"include": ["/FundsXML4/RegulatoryReportings/IndirectReporting/TripartiteTemplateSolvencyII_V8"]}),
+    ("skeleton", {"include": ["/FundsXML4/RegulatoryReportings/DirectReporting/EET1.1.3"]}),
+    ("skeleton", {"include": ["Price", "NoSuchElement"]}),
+]
+
+
+def run(k: Knowledge, call: str, a: dict) -> dict:
+    if call == "find":
+        return k.find_element(a["query"], lang=a["lang"], under=a["under"], limit=a["limit"])
+    if call == "describe":
+        return k.describe(a["path"], attribute=a["attribute"], lang=a["lang"])
+    if call == "map":
+        return k.map_field(template=a["template"], code=a["code"], version=a["version"], path=a["path"])
+    if call == "guide":
+        return k.guide(a["topic"])
+    if call == "changes":
+        return k.changes(version=a["version"], since=a["since"], limit=a["limit"])
+    if call == "skeleton":
+        return k.skeleton(a["include"])
+    return k.overview()
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("pack", type=Path)
+    ap.add_argument("--calls", type=Path)
+    args = ap.parse_args()
+    k = Knowledge(load_pack(args.pack))
+    calls = []
+    if args.calls:
+        calls = [(c["call"], c["args"]) for c in json.loads(args.calls.read_text(encoding="utf-8"))["calls"]]
+    for c in EXTRA:
+        if c not in calls:
+            calls.append(c)
+    out = {"pack": args.pack.name, "calls": [{"call": c, "args": a, "result": run(k, c, a)} for c, a in calls]}
+    json.dump(out, sys.stdout, ensure_ascii=False, indent=1)
+    sys.stdout.write("\n")
+
+
+if __name__ == "__main__":
+    main()

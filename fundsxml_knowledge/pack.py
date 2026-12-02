@@ -16,12 +16,14 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from dataclasses import dataclass
+from pathlib import Path
 
 from .xsdmodel import (
     LANGS, UNBOUNDED, Attribute, ComplexType, ElementDecl, Group, Schema, SimpleType,
 )
 
 FORMAT_VERSION = 1
+RULES_DIR = Path(__file__).resolve().parent.parent / "rules"
 
 # Template containers below RegulatoryReportings: element name -> (template, version).
 TEMPLATE_CONTAINERS: dict[str, tuple[str, str]] = {
@@ -371,7 +373,33 @@ def since_index(types: dict, elements: dict) -> dict:
     return {"since": ordered, "deprecated": deprecated}
 
 
-def build_pack(schema: Schema, version: str, source: dict, changelog_text: str | None) -> dict:
+RULE_PATH_RE = re.compile(r"`(/FundsXML4(?:/[A-Za-z0-9_.\-]+)*)`")
+
+
+def load_rules(folder: Path) -> list[dict]:
+    """Curated modelling rules: rules/<id>.md with a front matter of title and keywords, then Markdown."""
+    rules = []
+    for f in sorted(folder.glob("*.md")):
+        text = f.read_text(encoding="utf-8")
+        meta: dict[str, str] = {}
+        m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+        if m:
+            for line in m.group(1).splitlines():
+                k, _, v = line.partition(":")
+                meta[k.strip()] = v.strip()
+            text = text[m.end():]
+        rules.append({
+            "id": f.stem,
+            "title": meta.get("title", f.stem),
+            "keywords": [k.strip() for k in meta.get("keywords", "").split(",") if k.strip()],
+            "text": text.strip() + "\n",
+            "paths": sorted(set(RULE_PATH_RE.findall(text))),
+        })
+    return rules
+
+
+def build_pack(schema: Schema, version: str, source: dict, changelog_text: str | None,
+               rules: list[dict] | None = None) -> dict:
     b = PackBuilder(schema)
     paths, recursive = b.build_paths()
     fields, templates = b.build_fields(paths)
@@ -397,5 +425,18 @@ def build_pack(schema: Schema, version: str, source: dict, changelog_text: str |
         "recursive_paths": recursive,
         "fields": fields,
         "changes": changes,
+        "rules": _rules_for(rules if rules is not None else load_rules(RULES_DIR), {p for p, _ in paths}),
         "warnings": sorted(set(b.warnings)),
     }
+
+
+def _rules_for(rules: list[dict], known: set[str]) -> list[dict]:
+    """The rules with the paths they name that this schema version does not have."""
+    out = []
+    for r in rules:
+        r = dict(r)
+        missing = [p for p in r["paths"] if p not in known]
+        if missing:
+            r["missing_paths"] = missing
+        out.append(r)
+    return out

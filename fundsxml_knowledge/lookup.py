@@ -454,3 +454,328 @@ class Knowledge:
             if other:
                 out["found_in_versions"] = other
         return out
+
+    # ------------------------------------------------------------- guide
+    def guide(self, topic: str | None = None) -> dict:
+        """A curated modelling rule by id or by words; without topic the list of topics."""
+        rules = self.pack.get("rules", [])
+        topics = [{"id": r["id"], "title": r["title"]} for r in rules]
+        if not rules:
+            return {"found": False, "schema_version": self.version, "topics": [],
+                    "message": "this knowledge pack carries no modelling rules; a newer pack does"}
+        if not topic or not topic.strip():
+            return {"schema_version": self.version, "topics": topics,
+                    "message": "give topic (an id or a few words) to read a rule"}
+        key = topic.strip().lower()
+        hit = next((r for r in rules if r["id"] == key), None)
+        see_also: list[str] = []
+        if hit is None:
+            words = [w for w in _words(topic) if w not in STOPWORDS] or _words(topic)
+            scored = []
+            for r in rules:
+                kw = {w for k in r["keywords"] for w in _words(k)}
+                title = set(_words(r["title"]))
+                body = set(_words(r["text"]))
+                score = sum(3 if w in kw else 2 if w in title else 1 if w in body else 0 for w in words)
+                if score:
+                    scored.append((score, r["id"]))
+            scored.sort(key=lambda x: (-x[0], x[1]))
+            if not scored:
+                return {"found": False, "schema_version": self.version, "topic": topic, "topics": topics}
+            hit = next(r for r in rules if r["id"] == scored[0][1])
+            see_also = [i for _, i in scored[1:4]]
+        out = {"found": True, "schema_version": self.version, "id": hit["id"], "title": hit["title"],
+               "text": hit["text"]}
+        if hit.get("missing_paths"):
+            out["missing_paths"] = hit["missing_paths"]
+            out["note"] = f"these paths of the rule do not exist in schema version {self.version}"
+        if see_also:
+            out["see_also"] = see_also
+        return out
+
+    # ----------------------------------------------------------- changes
+    def changes(self, version: str | None = None, since: str | None = None, limit: int = 60) -> dict:
+        """Elements added in one schema version (default: the newest), or in all versions after 'since'."""
+        limit = max(1, min(limit, 500))
+        index = self.pack["changes"]["since"]
+        versions = list(index.keys())
+        if since:
+            selected = [v for v in versions if _vkey(v) > _vkey(since.strip().lstrip("vV"))]
+        elif version:
+            v = version.strip().lstrip("vV")
+            if v not in index:
+                return {"error": f"no elements are marked @since {version}", "versions": versions}
+            selected = [v]
+        else:
+            selected = versions[-1:]
+        changelog = {c["version"]: c for c in self.pack["changes"].get("changelog", [])}
+        out_versions = []
+        for v in selected:
+            added = []
+            for decl in index[v]["elements"]:
+                if decl not in self.paths_of:
+                    continue
+                e = self.elements[decl]
+                added.append({"name": e["name"], "path": self.shortest_path(decl),
+                              **({"doc": self._doc(e, "en", 160)} if e.get("doc") else {})})
+            added.sort(key=lambda a: a["path"])
+            entry = {"version": v, "elements_total": len(added), "elements": added[:limit],
+                     "types_total": len(index[v]["types"])}
+            if v in changelog:
+                entry["changelog"] = changelog[v]["sections"]
+                if changelog[v].get("status"):
+                    entry["status"] = changelog[v]["status"]
+            out_versions.append(entry)
+        deprecated = []
+        for decl in self.pack["changes"]["deprecated"]["elements"]:
+            if decl in self.paths_of:
+                e = self.elements[decl]
+                d = e.get("deprecated")
+                deprecated.append({"path": self.shortest_path(decl),
+                                   **({"message": d} if isinstance(d, str) else {})})
+        deprecated.sort(key=lambda d: d["path"])
+        return {"schema_version": self.version, "versions_with_new_elements": versions,
+                "changes": out_versions, "deprecated": deprecated}
+
+    # ---------------------------------------------------------- skeleton
+    def skeleton(self, include: list[str] | None = None) -> dict:
+        """A minimal document: the required elements, plus the elements on the way to each 'include' path and
+        their required children. Values are placeholders that fit the types; the result is a draft to validate."""
+        targets, problems = [], []
+        for p in include or []:
+            m = self.resolve(p)
+            if not m:
+                problems.append({"path": p, "error": "not found"})
+            elif len(m) > 1 and len({tuple(self.by_path[x]) for x in m}) > 1:
+                problems.append({"path": p, "error": "ambiguous", "candidates": m[:10]})
+            else:
+                targets.append(m[0] if len(m) == 1 else self.shortest_path(self.by_path[m[0]][0]))
+        if problems:
+            return {"error": "some include paths cannot be used", "problems": problems}
+        state = {"ids": 0, "values": [], "notes": []}
+        lines: list[str] = []
+        self._emit(ROOT, "FundsXML4", targets, 0, lines, state)
+        if any("IDREF" in v.get("reason", "") for v in state["values"]) and not any(
+                t.startswith(ROOT + "/AssetMasterData") for t in targets):
+            state["notes"].append("the document references assets (IDREF); include "
+                                  "/FundsXML4/AssetMasterData/Asset so that the references resolve")
+        return {"schema_version": self.version, "include": targets, "xml": "\n".join(lines) + "\n",
+                "values_total": len(state["values"]), "values": state["values"][:200],
+                "notes": state["notes"],
+                "message": "every value is a placeholder of the right type: replace them, then validate"}
+
+    def _emit(self, path: str, decl: str, targets: list[str], depth: int, lines: list[str], state: dict) -> None:
+        e = self.elements[decl]
+        t = self.types.get(e.get("type") or "", {})
+        indent = "  " * depth
+        attrs = ""
+        for a in t.get("attributes", []):
+            if a.get("use") == "required":
+                v = self._value(a.get("type"), f"{path}/@{a['name']}", state)
+                attrs += f' {a["name"]}="{_xml_escape(v, True)}"'
+        name = e["name"]
+        etype = e.get("type") or ""
+        if etype.startswith("xs:") or t.get("kind") == "simple" or t.get("text"):
+            if name == "SingleFundFlag":
+                parent = path.rsplit("/", 1)[0]
+                v = "false" if any(x.startswith(parent + "/Subfunds") for x in targets) else "true"
+                state["values"].append({"path": path, "value": v, "reason": "follows the SingleFund/Subfunds choice"})
+            else:
+                v = self._value(etype if (etype.startswith("xs:") or t.get("kind") == "simple") else t["text"],
+                                path, state)
+            lines.append(f"{indent}<{name}{attrs}>{_xml_escape(v, False)}</{name}>")
+            return
+        children = []
+        decided: dict[tuple, str | None] = {}
+        for c in t.get("children", []):
+            ce = self.elements[c]
+            cpath = f"{path}/{ce['name']}"
+            if cpath not in self.by_path:
+                continue
+            on_target = any(x == cpath or x.startswith(cpath + "/") for x in targets)
+            if ce.get("choice"):
+                group = tuple(ce["choice"])
+                if group not in decided:
+                    picked = next((n for n in group if any(x == f"{path}/{n}" or x.startswith(f"{path}/{n}/")
+                                                           for x in targets)), None)
+                    if picked is None and ce["min"] >= 1:
+                        picked = group[0]
+                    decided[group] = picked
+                if decided[group] != ce["name"]:
+                    continue
+            elif not (ce["min"] >= 1 or on_target):
+                continue
+            if cpath in self.recursive or depth > 40:
+                state["notes"].append(f"{cpath} repeats an ancestor and was left out")
+                continue
+            children.append((cpath, c))
+        if not children:
+            lines.append(f"{indent}<{name}{attrs}/>")
+            return
+        lines.append(f"{indent}<{name}{attrs}>")
+        for cpath, c in children:
+            self._emit(cpath, c, targets, depth + 1, lines, state)
+        lines.append(f"{indent}</{name}>")
+
+    def _resolved(self, type_name: str) -> tuple[str, dict, list]:
+        """Built-in base, merged facets (the derived type wins) and enumeration of a simple type."""
+        facets: dict = {}
+        enum: list = []
+        seen = 0
+        name = type_name
+        while name and not name.startswith("xs:") and seen < 20:
+            t = self.types.get(name, {})
+            for k, v in (t.get("facets") or {}).items():
+                facets.setdefault(k, v)
+            if not enum and t.get("enumeration"):
+                enum = t["enumeration"]
+            if t.get("union"):
+                name = t["union"][0]
+            else:
+                name = t.get("base") or t.get("builtin_base")
+            seen += 1
+        return name or "xs:string", facets, enum
+
+    def _value(self, type_name: str | None, path: str, state: dict) -> str:
+        type_name = type_name or "xs:string"
+        if type_name in KNOWN_VALUES:
+            v, reason = KNOWN_VALUES[type_name], "example code"
+        else:
+            base, facets, enum = self._resolved(type_name)
+            if enum:
+                v, reason = enum[0]["value"], f"first of {len(enum)} codes"
+            elif base == "xs:ID":
+                state["ids"] += 1
+                v, reason = f"ID_{state['ids']}", "xs:ID, unique in the document"
+            elif base in ("xs:IDREF", "xs:IDREFS"):
+                v, reason = "ID_1", "IDREF to an xs:ID such as /FundsXML4/AssetMasterData/Asset/UniqueID"
+            elif facets.get("pattern") and sample_from_pattern(facets["pattern"][0]) is not None:
+                v, reason = sample_from_pattern(facets["pattern"][0]), "matches the pattern"
+            elif base in BUILTIN_VALUES:
+                v, reason = BUILTIN_VALUES[base], base
+            elif base in INTEGER_TYPES or base in DECIMAL_TYPES:
+                v, reason = self._number(base, facets), base
+            else:
+                v, reason = "TODO", "text"
+                n = facets.get("length") or facets.get("minLength")
+                if n and int(n) > len(v):
+                    v += "X" * (int(n) - len(v))
+                m = facets.get("length") or facets.get("maxLength")
+                if m and int(m) < len(v):
+                    v = v[: int(m)]
+        state["values"].append({"path": path, "value": v, "reason": reason})
+        return v
+
+    @staticmethod
+    def _number(base: str, facets: dict) -> str:
+        from decimal import Decimal, InvalidOperation
+        try:
+            if "minInclusive" in facets:
+                return format(Decimal(str(facets["minInclusive"])), "f")
+            if "minExclusive" in facets:
+                return format(Decimal(str(facets["minExclusive"])) + 1, "f")
+        except InvalidOperation:
+            pass
+        return "1" if base in ("xs:positiveInteger",) else "0"
+
+
+# ------------------------------------------------------------------ skeleton values
+
+# Named types whose pattern alone gives no useful sample.
+KNOWN_VALUES = {"ISOCurrencyCodeType": "EUR", "ISOCountryCodeType": "AT", "ISOLanguageCodeType": "en"}
+BUILTIN_VALUES = {
+    "xs:date": "2025-12-31", "xs:dateTime": "2025-12-31T00:00:00", "xs:time": "00:00:00", "xs:gYear": "2025",
+    "xs:gYearMonth": "2025-12", "xs:boolean": "true", "xs:anyURI": "https://example.com", "xs:language": "en",
+    "xs:duration": "P1D", "xs:base64Binary": "AA==", "xs:hexBinary": "00",
+}
+INTEGER_TYPES = {"xs:integer", "xs:int", "xs:long", "xs:short", "xs:byte", "xs:nonNegativeInteger",
+                 "xs:positiveInteger", "xs:unsignedInt", "xs:unsignedLong", "xs:unsignedShort", "xs:unsignedByte"}
+DECIMAL_TYPES = {"xs:decimal", "xs:double", "xs:float"}
+
+
+def sample_from_pattern(pattern: str) -> str | None:
+    """A short string matching a simple XSD pattern (first alternative, minimum repetitions), or None."""
+    pos = 0
+
+    def alternation() -> str:
+        nonlocal pos
+        first = sequence()
+        while pos < len(pattern) and pattern[pos] == "|":
+            pos += 1
+            sequence()  # parsed and dropped: the first alternative is used
+        return first
+
+    def sequence() -> str:
+        nonlocal pos
+        out = []
+        while pos < len(pattern) and pattern[pos] not in "|)":
+            atom_text = atom()
+            out.append(atom_text * quantifier())
+        return "".join(out)
+
+    def atom() -> str:
+        nonlocal pos
+        ch = pattern[pos]
+        if ch == "(":
+            pos += 1
+            inner = alternation()
+            if pos >= len(pattern) or pattern[pos] != ")":
+                raise ValueError("unbalanced group")
+            pos += 1
+            return inner
+        if ch == "[":
+            end = pos + 1
+            if end < len(pattern) and pattern[end] == "^":
+                raise ValueError("negated class")
+            first = None
+            while end < len(pattern) and pattern[end] != "]":
+                if pattern[end] == "\\":
+                    c = {"d": "0", "w": "a", "s": " "}.get(pattern[end + 1], pattern[end + 1])
+                    end += 2
+                else:
+                    c = pattern[end]
+                    end += 1
+                first = c if first is None else first
+            if end >= len(pattern) or first is None:
+                raise ValueError("bad class")
+            pos = end + 1
+            return first
+        if ch == "\\":
+            c = pattern[pos + 1]
+            pos += 2
+            return {"d": "0", "w": "a", "s": " "}.get(c, c)
+        if ch in "{}?*+":
+            raise ValueError("misplaced quantifier")
+        pos += 1
+        return "X" if ch == "." else ch
+
+    def quantifier() -> int:
+        nonlocal pos
+        if pos >= len(pattern):
+            return 1
+        ch = pattern[pos]
+        if ch in "?*":
+            pos += 1
+            return 0
+        if ch == "+":
+            pos += 1
+            return 1
+        if ch == "{":
+            end = pattern.index("}", pos)
+            n = int(pattern[pos + 1:end].split(",")[0])
+            pos = end + 1
+            return n
+        return 1
+
+    try:
+        sample = alternation()
+        if pos != len(pattern):
+            return None
+        return sample if re.fullmatch(pattern, sample) else None
+    except (ValueError, IndexError, re.error):
+        return None
+
+
+def _xml_escape(text: str, attribute: bool) -> str:
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return text.replace('"', "&quot;") if attribute else text

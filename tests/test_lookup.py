@@ -101,6 +101,46 @@ class LookupTest(unittest.TestCase):
         p = "EMT_V4_3/FinancialInstrument/TargetMarket/ClientObjectives/OtherSpecificInvestmentNeed"
         self.assertEqual([d["code"] for d in self.k.map_field(path=p)["datapoints"]], ["05115"])
 
+    # ------------------------------------------- guide, changes, skeleton
+    def test_guide_by_id_words_and_list(self):
+        self.assertIn("look-through", [t["id"] for t in self.k.guide()["topics"]])
+        self.assertEqual(self.k.guide("look-through")["id"], "look-through")
+        self.assertEqual(self.k.guide("Dachfonds Durchschau")["id"], "look-through")
+        self.assertFalse(self.k.guide("xyzzy")["found"])
+
+    def test_rules_name_existing_paths_only(self):
+        for rule in self.k.pack["rules"]:
+            self.assertNotIn("missing_paths", rule, rule["id"])
+            self.assertTrue(rule["paths"], rule["id"])
+
+    def test_changes_of_the_newest_and_since(self):
+        c = self.k.changes()
+        self.assertEqual(c["changes"][0]["version"], "4.2.12")
+        self.assertIn(f"{POS}/Future/InitialMargin", [e["path"] for e in c["changes"][0]["elements"]])
+        self.assertIn("Added", c["changes"][0]["changelog"])
+        self.assertTrue(any(d["path"].endswith("AdditionalInformationUK2/OtherSpecificInvestmentNeed")
+                            for d in c["deprecated"]))
+        self.assertEqual([v["version"] for v in self.k.changes(since="4.2.10")["changes"]], ["4.2.11", "4.2.12"])
+        self.assertIn("error", self.k.changes(version="9.9"))
+
+    def test_skeleton_follows_includes_and_choices(self):
+        r = self.k.skeleton(["/FundsXML4/Funds/Fund/Subfunds/Subfund/ShareClasses/ShareClass"])
+        self.assertIn("<SingleFundFlag>false</SingleFundFlag>", r["xml"])
+        self.assertIn("<Subfunds>", r["xml"])
+        self.assertNotIn("<SingleFund>", r["xml"])
+        r = self.k.skeleton([POS])
+        self.assertTrue(any("AssetMasterData" in n for n in r["notes"]))
+        self.assertEqual(self.k.skeleton(["Price"])["problems"][0]["error"], "ambiguous")
+        minimal = self.k.skeleton()["xml"]
+        self.assertTrue(minimal.startswith("<FundsXML4>\n  <ControlData>"))
+        self.assertIn("<UniqueDocumentID>TODO</UniqueDocumentID>", minimal)
+
+    def test_pattern_samples(self):
+        from fundsxml_knowledge.lookup import sample_from_pattern
+        self.assertEqual(sample_from_pattern("[A-Z]{2}[A-Z0-9]{9}[0-9]{1}"), "AAAAAAAAAAA0")
+        self.assertEqual(sample_from_pattern("P[1-9][0-9]*[YMD]"), "P1Y")
+        self.assertIsNone(sample_from_pattern("[^a]"))
+
     def test_overview(self):
         o = self.k.overview()
         self.assertEqual(o["schema_version"], "4.2.12")
@@ -123,7 +163,8 @@ class ServerTest(unittest.TestCase):
                 return names, r
 
         names, r = asyncio.run(run())
-        self.assertEqual(sorted(names), ["describe", "find_element", "map_field", "schema_overview"])
+        self.assertEqual(sorted(names), ["changes", "describe", "find_element", "map_field", "modelling_guide",
+                                        "schema_overview", "skeleton"])
         self.assertFalse(r.is_error)
         self.assertTrue(r.structured_content["found"])
 

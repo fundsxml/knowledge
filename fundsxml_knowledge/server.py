@@ -25,7 +25,9 @@ asset master data, transactions, and regulatory templates such as EMT, EET, TPT,
 tools answer from the published schema itself, for one schema version. Use them before writing \
 or reviewing FundsXML: find_element when you know what a value means but not where it goes, \
 describe to see what is allowed at a path (type, cardinality, codes, documentation, children), \
-map_field to go between a FinDatEx/regulatory datapoint and its element. Paths are element paths \
+map_field to go between a FinDatEx/regulatory datapoint and its element, modelling_guide for how \
+FundsXML models references, currencies, umbrellas and look-through, changes for what is new or \
+deprecated, skeleton for a minimal document to start from. Paths are element paths \
 from the root (/FundsXML4/Funds/Fund/...); a unique tail such as Position/Future/InitialMargin is \
 enough. Core data (funds, share classes, positions, assets) is regulation-neutral; templates under \
 RegulatoryReportings are separate copies per template version. Validate documents with an XSD 1.1 \
@@ -81,6 +83,33 @@ def create_server(knowledge: Knowledge) -> MCPServer:
         EET indicators are documented only as code ranges of a group element: those come back as
         within_ranges."""
         return k.map_field(template=template, code=code, version=version, path=path)
+
+    @server.tool(annotations=READ_ONLY)
+    def modelling_guide(topic: str | None = None) -> dict[str, Any]:
+        """How FundsXML models things that the element documentation alone does not explain: document
+        structure, single fund vs umbrella, references (UniqueID/IDREF, benchmark keyref), amounts and
+        currencies, look-through of target funds, core data vs regulatory templates, versions and
+        @deprecated. Give a topic id or a few words (English or German); without topic the list of topics.
+        Read the matching rule before designing a document or a schema change."""
+        return k.guide(topic)
+
+    @server.tool(annotations=READ_ONLY)
+    def changes(version: str | None = None, since: str | None = None, limit: int = 60) -> dict[str, Any]:
+        """What changed in the schema: the elements added in one version (default: the newest), or in all
+        versions after 'since' (e.g. since="4.2.9"), with their paths and the CHANGELOG sections, plus the
+        deprecated elements and what replaces them. Use it before upgrading documents or mappings."""
+        return k.changes(version=version, since=since, limit=limit)
+
+    @server.tool(annotations=READ_ONLY)
+    def skeleton(include: list[str] | None = None) -> dict[str, Any]:
+        """A minimal FundsXML document to start from: the required elements, plus every element on the way
+        to each path in 'include' (full paths or unique tails, e.g.
+        "/FundsXML4/RegulatoryReportings/DirectReporting/EMT_V4_3", "ShareClass/Prices/Price/NavPrice",
+        "/FundsXML4/Funds/Fund/FundDynamicData/Portfolios/Portfolio/Positions/Position" with
+        "/FundsXML4/AssetMasterData/Asset") and their required children.
+        Choices follow the include paths. Values are placeholders of the right type (listed in 'values');
+        replace them and validate the result with an XSD 1.1 validator."""
+        return k.skeleton(include)
 
     return server
 
