@@ -32,6 +32,7 @@ TEMPLATE_CONTAINERS: dict[str, tuple[str, str]] = {
     "EMT_V4_2": ("EMT", "4.2"),
     "EMT_V4_3": ("EMT", "4.3"),
     "EET1.0": ("EET", "1.0"),
+    "EETs": ("EET", "1.0"),  # name of the EET 1.0 container in 4.2.0
     "EET1.1": ("EET", "1.1"),
     "EET1.1.1": ("EET", "1.1.1"),
     "EET1.1.2": ("EET", "1.1.2"),
@@ -44,6 +45,7 @@ TEMPLATE_CONTAINERS: dict[str, tuple[str, str]] = {
     "TripartiteTemplateSolvencyII_V8": ("TPT", "8.0"),
     "PRIIPS": ("EPT", "1.1"),
     "PRIIPS_V20": ("EPT", "2.0"),
+    "EPT_V20": ("EPT", "2.0"),  # earlier name of the EPT 2.0 container
     "KIIDs": ("KIID", ""),
     "PRIIPsKIDs": ("PRIIPs-KID", ""),
     "EMIR": ("EMIR", ""),

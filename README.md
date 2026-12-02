@@ -94,6 +94,20 @@ Other clients take `{"command": "/path/to/knowledge/.venv/bin/fundsxml-mcp", "ar
 The server does not read or validate documents; use an XSD 1.1 validator, or `fxt-cli mcp`
 ([FreeXmlToolkit](https://github.com/karlkauc/FreeXmlToolkit)) next to it.
 
+## Releases
+
+Every release of this repository carries the packs of all released schema versions from 4.2.0 on, the pack of the
+unreleased state of the schema (`<version>-unreleased`, when there is one) and `index.json` (version, file,
+size, sha256, schema commit). Clients use the stable URLs
+
+```
+https://github.com/fundsxml/knowledge/releases/latest/download/index.json
+https://github.com/fundsxml/knowledge/releases/latest/download/fundsxml-knowledge-4.2.11.json.gz
+```
+
+A tag `v*` publishes a release; *Run workflow* on the release workflow publishes one without a tag (named
+`packs-<date>`), for example after a schema change.
+
 ## Release checks: `diff`
 
 `python3 -m fundsxml_knowledge.diff OLD NEW` compares two packs and lists added and removed elements (one line per

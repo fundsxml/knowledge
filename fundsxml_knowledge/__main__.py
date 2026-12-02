@@ -18,7 +18,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from .pack import build_pack
+from .pack import _vkey, build_pack
 from .schemarepo import HERE, export_ref, git, locate
 from .xsdmodel import read_schema
 
@@ -30,6 +30,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--git-ref", help="build from this tag/commit of the schema repo instead of its working tree")
     ap.add_argument("--version", help="version label of the pack (default: the tag name with --git-ref; otherwise the "
                     "unreleased CHANGELOG version when newer than the version attribute, else the attribute)")
+    ap.add_argument("--unreleased", action="store_true",
+                    help="build the working tree as <version>-unreleased, and only if its version is newer "
+                         "than every release tag of the schema repo (else do nothing)")
     ap.add_argument("--out", type=Path, default=HERE / "dist", help="output folder (default: dist/)")
     ap.add_argument("--pretty", action="store_true", help="indent the JSON")
     ap.add_argument("--no-gzip", action="store_true", help="do not also write .json.gz")
@@ -54,7 +57,18 @@ def main(argv: list[str] | None = None) -> int:
             source = {"repository": "fundsxml/schema", "commit": git(repo, "rev-parse", "HEAD"),
                       "dirty": bool(git(repo, "status", "--porcelain", "--", "include_files", "CHANGELOG.md"))}
 
-        if args.version:
+        if args.unreleased:
+            if args.git_ref:
+                ap.error("--unreleased builds the working tree; do not combine it with --git-ref")
+            version = pick_version(schema.version, changelog_text)
+            tags = [t for t in (git(repo, "tag", "--list") or "").split() if re.fullmatch(r"\d+(\.\d+)+", t)]
+            newest = max(tags, key=_vkey, default="0")
+            if _vkey(version) <= _vkey(newest):
+                print(f"working tree is {version}, not newer than release {newest}: nothing to build",
+                      file=sys.stderr)
+                return 0
+            version += "-unreleased"
+        elif args.version:
             version = args.version
         elif args.git_ref and re.fullmatch(r"v?\d+(\.\d+)+", args.git_ref):
             version = args.git_ref.lstrip("v")  # tags are authoritative; attributes lag behind
@@ -82,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
 def pick_version(attribute: str, changelog_text: str | None) -> str:
     """The unreleased CHANGELOG version wins over the version attribute (4.2.12 in development)."""
     if changelog_text:
-        from .pack import parse_changelog, _vkey
+        from .pack import parse_changelog
         for v in parse_changelog(changelog_text):
             if "unreleased" in v["status"].lower() and _vkey(v["version"]) > _vkey(attribute):
                 return v["version"]

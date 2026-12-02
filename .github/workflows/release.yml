@@ -1,0 +1,50 @@
+name: release
+
+# Publishes the packs of every released schema version (4.2.0 and later) and of the unreleased
+# state of fundsxml/schema master, with index.json. Clients download
+#   https://github.com/fundsxml/knowledge/releases/latest/download/index.json
+#   https://github.com/fundsxml/knowledge/releases/latest/download/fundsxml-knowledge-<version>.json.gz
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      FUNDSXML_SCHEMA: ${{ github.workspace }}/schema
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: fundsxml/schema
+          path: schema
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Tests
+        run: python -m unittest -v
+      - name: Build packs
+        run: |
+          mkdir -p release
+          for tag in $(git -C schema tag --list '4.2.*' --sort=version:refname); do
+            python -m fundsxml_knowledge --git-ref "$tag" --out release
+          done
+          python -m fundsxml_knowledge --unreleased --out release
+          rm -f release/*.json
+          python -m fundsxml_knowledge.index release
+          ls -la release
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then tag="packs-$(date -u +%Y%m%d-%H%M)"; fi
+          python -c "import json;i=json.load(open('release/index.json'));print('Knowledge packs for FundsXML', ', '.join(p['schema_version'] for p in i['packs']))" > notes.md
+          gh release create "$tag" release/* --title "$tag" --notes-file notes.md --latest
