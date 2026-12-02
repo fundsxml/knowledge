@@ -57,6 +57,8 @@ class LookupTest(unittest.TestCase):
         fund = self.k.describe(FUND)
         self.assertEqual([c["name"] for c in fund["children"] if c.get("choice")], ["SingleFund", "Subfunds"])
         self.assertIn("benchmarkDynamicRef", [i["name"] for i in fund["identity"]])
+        optional = {c["name"]: c for c in fund["children"]}["FundStaticData"]
+        self.assertEqual((optional["min"], optional["required"]), (0, False))
 
     def test_describe_deprecated_alternative(self):
         uk2 = "/FundsXML4/RegulatoryReportings/DirectReporting/EMT_V4_3/FinancialInstrument/AdditionalInformationUK2"

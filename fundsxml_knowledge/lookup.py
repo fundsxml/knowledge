@@ -328,7 +328,7 @@ class Knowledge:
         out = {"name": c["name"], **self._type_summary(c.get("type")), "min": c["min"], "max": c["max"],
                "required": c["required"], "since": self._since(c), "deprecated": c.get("deprecated") and True,
                "choice": c.get("choice"), "doc": self._doc(c, lang, 120)}
-        return {k: v for k, v in out.items() if v not in (None, [], False) or k == "required"}
+        return {k: v for k, v in out.items() if k in ("min", "max", "required") or v not in (None, [], False)}
 
     def _simple_details(self, type_name: str | None) -> dict:
         if not type_name:
