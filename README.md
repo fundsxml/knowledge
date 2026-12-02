@@ -130,7 +130,7 @@ a rule names a path the current schema lacks, so the rules stay in step with the
 ## Core sources
 
 `sources/<template>.json` names, per template datapoint, the core elements it can be generated from and how to
-convert (`TPT.json` so far). Paths start with an alias (`Asset`, `Position`, `Portfolio`, `Fund`, `ShareClass`,
+convert (`TPT.json`, `EMT.json`, `EET.json`). Paths start with an alias (`Asset`, `Position`, `Portfolio`, `Fund`, `ShareClass`,
 `ControlData`) and may use `*` for one element. The generator makes them full paths per schema version;
 `map_field` returns them as `core_sources` of a datapoint, and for a core path the datapoints it feeds as
 `feeds_datapoints`. TPT up to V7 numbers its fields `A46` where V8 writes `46`; both find the same sources.

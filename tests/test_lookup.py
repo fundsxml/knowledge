@@ -125,6 +125,12 @@ class LookupTest(unittest.TestCase):
         self.assertIn("/FundsXML4/AssetMasterData/Asset/AssetDetails/Equity/Issuer/Name", issuer)
         self.assertNotIn("core_sources", self.k.map_field("TPT", "97")["datapoints"][0])
 
+    def test_emt_and_eet_sources(self):
+        dp = self.k.map_field("EET", "20040")["datapoints"][0]
+        self.assertEqual(dp["core_sources"][0]["paths"], [f"{FUND}/FundStaticData/SFDRProductType"])
+        feeds = self.k.map_field(path=f"{FUND}/FundStaticData/InvestmentCompany/Identifiers/LEI")["feeds_datapoints"]
+        self.assertEqual(sorted(f["template"] for f in feeds), ["EET", "EMT", "TPT"])
+
     def test_map_field_from_a_core_path(self):
         r = self.k.map_field(path="Bond/Seniority")
         self.assertTrue(r["found"])

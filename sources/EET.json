@@ -1,0 +1,17 @@
+{
+  "template": "EET",
+  "description": "Core elements EET datapoints can be generated from. Codes are the EET numbers, valid for every EET version that has the code. The ESG figures themselves (taxonomy, sustainable investments, principal adverse impacts) have no core elements: they are reported only in the EET.",
+  "sources": [
+    {"codes": ["00020"], "paths": ["ControlData/DataSupplier/Name"], "how": "the producer of the file, when it is the data supplier of the document"},
+    {"codes": ["00040"], "paths": ["ControlData/DataSupplier/Contact"], "how": "contact of the producer, when it is the data supplier of the document"},
+    {"codes": ["00050"], "paths": ["ControlData/DocumentGenerated"], "how": "creation time of the document"},
+    {"codes": ["10000"], "paths": ["Fund/FundStaticData/InvestmentCompany/Name"], "how": "name of the management company"},
+    {"codes": ["10010", "10020"], "paths": ["Fund/FundStaticData/InvestmentCompany/Identifiers/LEI"], "how": "LEI of the management company; 10010 is then L (LEI)"},
+    {"codes": ["10030"], "paths": ["Fund/FundStaticData/InvestmentCompany/Address/Email"], "how": "contact address of the management company"},
+    {"codes": ["10040"], "paths": ["ControlData/ContentDate"], "how": "date the document reports on"},
+    {"codes": ["20000", "20010"], "paths": ["ShareClass/Identifiers/ISIN"], "how": "ISIN of the share class; 20010 is then 1 (ISO 6166)"},
+    {"codes": ["20020"], "paths": ["ShareClass/Names/OfficialName"], "how": "name of the share class"},
+    {"codes": ["20030"], "paths": ["ShareClass/Currency"], "how": "currency of the share class"},
+    {"codes": ["20040"], "paths": ["Fund/FundStaticData/SFDRProductType"], "how": "same values: 0 not in SFDR scope, 6, 8 or 9"}
+  ]
+}
