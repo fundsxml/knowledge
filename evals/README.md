@@ -2,7 +2,7 @@
 
 `questions.json` holds questions about FundsXML 4.2.12 that people actually ask when they write or check a
 file: where a value goes, what is allowed, which element carries a FinDatEx datapoint, since when something
-exists, and a few traps (elements that do not exist). Each question has checkable expectations: groups of
+exists, how the core nodes (assets, positions, transactions, earnings, share classes) fit together, and a few traps (elements that do not exist). Each question has checkable expectations: groups of
 regular expressions, every group must match the answer. The facts were verified against the schema.
 
 `run.py` asks every question under three conditions with the Claude Code CLI (`claude -p`) and scores the
