@@ -35,13 +35,20 @@ def _vkey(v: str):
     return [int(x) if x.isdigit() else x for x in re.split(r"[._]", v)] if v else []
 
 
+def pack_version_key(v: str) -> tuple:
+    """Order of pack versions: 4.2.9 < 4.2.11 < 4.2.12-unreleased < 4.2.12."""
+    base, _, suffix = v.partition("-")
+    return [int(x) if x.isdigit() else -1 for x in re.split(r"[._]", base)], suffix == ""
+
+
 def default_pack() -> Path:
     """$FUNDSXML_KNOWLEDGE_PACK, else the newest pack in dist/."""
     if os.environ.get(PACK_ENV):
         return Path(os.environ[PACK_ENV])
     packs = sorted(
         (HERE / "dist").glob("fundsxml-knowledge-*.json*"),
-        key=lambda p: (_vkey(p.name.removeprefix("fundsxml-knowledge-").split(".json")[0]), p.suffix == ".json"),
+        key=lambda p: (pack_version_key(p.name.removeprefix("fundsxml-knowledge-").split(".json")[0]),
+                       p.suffix == ".json"),
     )
     if not packs:
         raise FileNotFoundError(f"no pack in {HERE / 'dist'}; run python3 -m fundsxml_knowledge or set {PACK_ENV}")

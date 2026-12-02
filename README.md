@@ -67,10 +67,11 @@ and a datapoint:
 - Mapping from regulation-neutral core elements (positions, assets) to TPT datapoints is not derived yet.
 - `xs:assert`, `xs:key`/`xs:keyref` and `xs:unique` are recorded as written, not evaluated.
 
-## MCP server (prototype)
+## MCP server
 
 `fundsxml_knowledge.server` serves a pack to AI agents over the
-[Model Context Protocol](https://modelcontextprotocol.io): local, stdio, read-only, no network. It needs the
+[Model Context Protocol](https://modelcontextprotocol.io): read-only, locally over stdio or as a remote server over
+Streamable HTTP. It needs the
 `mcp` package; the lookups themselves (`lookup.py`) use the standard library only.
 
 ```bash
@@ -82,7 +83,8 @@ claude mcp add fundsxml -- /path/to/knowledge/.venv/bin/fundsxml-mcp
 ```
 
 Other clients take `{"command": "/path/to/knowledge/.venv/bin/fundsxml-mcp", "args": ["--pack", "…"]}`. Without
-`--pack` it serves `$FUNDSXML_KNOWLEDGE_PACK` or the newest pack in `dist/`.
+`--pack` it serves `$FUNDSXML_KNOWLEDGE_PACK` or the newest pack in `dist/`. `--pack` may name a folder: then it
+serves every pack in it, by default the newest released version, and each tool takes `schema_version`.
 
 | Tool | Question it answers |
 |---|---|
@@ -95,7 +97,28 @@ Other clients take `{"command": "/path/to/knowledge/.venv/bin/fundsxml-mcp", "ar
 | `skeleton` | A minimal document with the required elements and the way to the paths you name, placeholder values of the right types. |
 
 The server does not read or validate documents; use an XSD 1.1 validator, or `fxt-cli mcp`
-([FreeXmlToolkit](https://github.com/karlkauc/FreeXmlToolkit)) next to it.
+([FreeXmlToolkit](https://github.com/karlkauc/FreeXmlToolkit)) next to it, whose `fundsxml_skeleton` also validates.
+
+The modelling rules are MCP resources too (`fundsxml://rules/<id>`), and two prompts start common work:
+`map_to_fundsxml` (a spreadsheet or template column by column to FundsXML paths) and `schema_change` (where a new
+datapoint belongs, following the rules).
+
+### Remote server (Streamable HTTP)
+
+```bash
+fundsxml-mcp --http --pack dist/                    # http://127.0.0.1:8000/mcp, /healthz
+docker build -t fundsxml-mcp .                      # the packs of the latest release, fetched and checked
+docker run --rm -p 8000:8000 fundsxml-mcp           # add server options after the image name
+claude mcp add --transport http fundsxml http://127.0.0.1:8000/mcp
+```
+
+It is stateless (JSON responses, no sessions), accepts request bodies up to 64 KiB, and limits each client address
+to `--rate` requests per minute with a `--burst` (default 60 and 20; answer 429 with `Retry-After`). On
+127.0.0.1 it accepts only local `Host` headers; behind a reverse proxy on a public name, give
+`--allowed-host <name>` (checks `Host` and `Origin`) and `--trust-proxy` (client address from `X-Forwarded-For`, so the
+limit counts per client and not per proxy). Request logs with client addresses are off unless `--access-log`. It
+reads no documents, keeps nothing between calls and needs no network at run time; a container with two packs in
+use takes about 160 MB of memory. TLS and authentication belong to the proxy in front of it.
 
 ## Modelling rules
 

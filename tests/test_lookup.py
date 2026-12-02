@@ -160,9 +160,13 @@ class ServerTest(unittest.TestCase):
             async with Client(server) as c:
                 names = [t.name for t in (await c.list_tools()).tools]
                 r = await c.call_tool("map_field", {"template": "TPT", "code": "12"})
-                return names, r
+                resources = [str(x.uri) for x in (await c.list_resources()).resources]
+                prompts = [p.name for p in (await c.list_prompts()).prompts]
+                return names, r, resources, prompts
 
-        names, r = asyncio.run(run())
+        names, r, resources, prompts = asyncio.run(run())
+        self.assertIn("fundsxml://rules/look-through", resources)
+        self.assertEqual(sorted(prompts), ["map_to_fundsxml", "schema_change"])
         self.assertEqual(sorted(names), ["changes", "describe", "find_element", "map_field", "modelling_guide",
                                         "schema_overview", "skeleton"])
         self.assertFalse(r.is_error)
