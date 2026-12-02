@@ -113,6 +113,24 @@ class LookupTest(unittest.TestCase):
             self.assertNotIn("missing_paths", rule, rule["id"])
             self.assertTrue(rule["paths"], rule["id"])
 
+    def test_sources_name_existing_paths_only(self):
+        self.assertTrue(self.k.pack["sources"])
+        for s in self.k.pack["sources"]:
+            self.assertNotIn("missing_paths", s, s["codes"])
+
+    def test_map_field_gives_core_sources(self):
+        dp = self.k.map_field("TPT", "32")["datapoints"][0]
+        self.assertEqual(dp["core_sources"][0]["paths"], ["/FundsXML4/AssetMasterData/Asset/AssetDetails/Bond/Coupon/Type"])
+        issuer = self.k.map_field("TPT", "A46", version="7.0")["datapoints"][0]["core_sources"][0]["paths"]
+        self.assertIn("/FundsXML4/AssetMasterData/Asset/AssetDetails/Equity/Issuer/Name", issuer)
+        self.assertNotIn("core_sources", self.k.map_field("TPT", "97")["datapoints"][0])
+
+    def test_map_field_from_a_core_path(self):
+        r = self.k.map_field(path="Bond/Seniority")
+        self.assertTrue(r["found"])
+        self.assertEqual(r["feeds_datapoints"][0]["codes"], ["58"])
+        self.assertNotIn("feeds_datapoints", self.k.map_field(path="Bond/Seniority", template="EMT"))
+
     def test_changes_of_the_newest_and_since(self):
         c = self.k.changes()
         self.assertEqual(c["changes"][0]["version"], "4.2.12")

@@ -13,6 +13,7 @@ Layout (format_version 1):
 
 from __future__ import annotations
 
+import json
 import re
 from collections import defaultdict
 from dataclasses import dataclass
@@ -24,6 +25,17 @@ from .xsdmodel import (
 
 FORMAT_VERSION = 1
 RULES_DIR = Path(__file__).resolve().parent.parent / "rules"
+SOURCES_DIR = Path(__file__).resolve().parent.parent / "sources"
+_PORTFOLIO = "/FundsXML4/Funds/Fund/FundDynamicData/Portfolios/Portfolio"
+# the first segment of a path in sources/*.json
+SOURCE_ALIASES = {
+    "Asset": "/FundsXML4/AssetMasterData/Asset",
+    "Position": _PORTFOLIO + "/Positions/Position",
+    "Portfolio": _PORTFOLIO,
+    "Fund": "/FundsXML4/Funds/Fund",
+    "ShareClass": "/FundsXML4/Funds/Fund/SingleFund/ShareClasses/ShareClass",
+    "ControlData": "/FundsXML4/ControlData",
+}
 
 # Template containers below RegulatoryReportings: element name -> (template, version).
 TEMPLATE_CONTAINERS: dict[str, tuple[str, str]] = {
@@ -398,8 +410,42 @@ def load_rules(folder: Path) -> list[dict]:
     return rules
 
 
+def load_sources(folder: Path) -> list[dict]:
+    """Curated core sources of template datapoints: sources/<template>.json."""
+    out = []
+    for f in sorted(folder.glob("*.json")):
+        data = json.loads(f.read_text(encoding="utf-8"))
+        for s in data["sources"]:
+            for p in s["paths"]:
+                if p.partition("/")[0] not in SOURCE_ALIASES:
+                    raise ValueError(f"{f.name}: {p} does not start with one of {sorted(SOURCE_ALIASES)}")
+            out.append({"template": data["template"], "codes": s["codes"], "paths": s["paths"], "how": s["how"]})
+    return out
+
+
+def _sources_for(sources: list[dict], known: list[str]) -> list[dict]:
+    """The sources with their paths made full (* is one element) for this schema version."""
+    out = []
+    for s in sources:
+        full, missing = [], []
+        for p in s["paths"]:
+            head, _, tail = p.partition("/")
+            pattern = re.compile("^" + re.escape(SOURCE_ALIASES[head] + "/" + tail).replace(r"\*", "[^/]+") + "$")
+            hits = [k for k in known if pattern.match(k)]
+            full += [h for h in hits if h not in full]
+            if not hits:
+                missing.append(p)
+        if not full:
+            continue
+        entry = {"template": s["template"], "codes": s["codes"], "paths": full, "how": s["how"]}
+        if missing:
+            entry["missing_paths"] = missing
+        out.append(entry)
+    return out
+
+
 def build_pack(schema: Schema, version: str, source: dict, changelog_text: str | None,
-               rules: list[dict] | None = None) -> dict:
+               rules: list[dict] | None = None, sources: list[dict] | None = None) -> dict:
     b = PackBuilder(schema)
     paths, recursive = b.build_paths()
     fields, templates = b.build_fields(paths)
@@ -426,6 +472,8 @@ def build_pack(schema: Schema, version: str, source: dict, changelog_text: str |
         "fields": fields,
         "changes": changes,
         "rules": _rules_for(rules if rules is not None else load_rules(RULES_DIR), {p for p, _ in paths}),
+        "sources": _sources_for(sources if sources is not None else load_sources(SOURCES_DIR),
+                                sorted({p for p, _ in paths})),
         "warnings": sorted(set(b.warnings)),
     }
 

@@ -102,6 +102,17 @@ class Knowledge:
         for f in pack["fields"]:
             self.fields_at.setdefault(f["path"], []).append(f)
         self.templates = pack["templates"]
+        # curated core sources of template datapoints, by (template, code) and by core path
+        self.sources_of: dict[tuple[str, str], list[dict]] = {}
+        self.derived_from: dict[str, list[dict]] = {}
+        self.codes_of: dict[tuple[str, str], set[str]] = {}
+        for f in pack["fields"]:
+            self.codes_of.setdefault((f["template"], f["version"]), set()).add(f["code"].lower())
+        for s in pack.get("sources", []):
+            for c in s["codes"]:
+                self.sources_of.setdefault((s["template"], c.lower()), []).append(s)
+            for p in s["paths"]:
+                self.derived_from.setdefault(p, []).append(s)
         # search index per declaration: name words, documentation words (en, de), and word rarity
         self._index = []
         df: dict[str, int] = {}
@@ -394,6 +405,18 @@ class Knowledge:
         out["path"] = f["path"]
         return out
 
+    def _with_sources(self, f: dict) -> dict:
+        """A datapoint with the core elements it can be generated from."""
+        out = self._field(f)
+        code = f["code"].lower()
+        found = self.sources_of.get((f["template"], code), [])
+        if not found and re.fullmatch(r"a\d+[a-z]?", code) \
+                and code[1:] not in self.codes_of.get((f["template"], f["version"]), set()):
+            found = self.sources_of.get((f["template"], code[1:]), [])  # TPT up to V7 writes A46 for 46
+        if found:
+            out["core_sources"] = [{"paths": s["paths"], "how": s["how"]} for s in found]
+        return out
+
     def template_id(self, template: str) -> str | None:
         key = template.strip().lower().replace(" ", "").replace("_", "")
         if key in TEMPLATE_ALIASES:
@@ -414,8 +437,13 @@ class Knowledge:
                      if f["kind"] == "range"]
             tid = self.template_id(template) if template else None
             hits = [f for f in hits if not tid or f["template"] == tid]
-            return {"found": bool(hits), "schema_version": self.version, "path": full,
-                    "datapoints": [self._field(f) for f in hits]}
+            derived = [{"template": s["template"], "codes": s["codes"], "how": s["how"]}
+                       for s in self.derived_from.get(full, []) if not tid or s["template"] == tid]
+            out = {"found": bool(hits or derived), "schema_version": self.version, "path": full,
+                   "datapoints": [self._field(f) for f in hits]}
+            if derived:
+                out["feeds_datapoints"] = derived
+            return out
 
         if not template:
             return {"error": "give template and code, or path"}
@@ -447,7 +475,7 @@ class Knowledge:
             ranges = [f for f in fields if f["kind"] == "range" and int(f["code"]) <= n <= int(f["to"])]
             ranges.sort(key=lambda f: int(f["to"]) - int(f["code"]))
         out = {"template": tid, "version": ver, "code": c, "schema_version": self.version,
-               "found": bool(exact or ranges), "datapoints": [self._field(f) for f in exact]}
+               "found": bool(exact or ranges), "datapoints": [self._with_sources(f) for f in exact]}
         if ranges:
             out["within_ranges"] = [self._field(f) for f in ranges[:5]]
             if not exact:

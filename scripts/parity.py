@@ -17,6 +17,12 @@ from fundsxml_knowledge.lookup import Knowledge, load_pack  # noqa: E402
 
 POS = "/FundsXML4/Funds/Fund/FundDynamicData/Portfolios/Portfolio/Positions/Position"
 EXTRA = [
+    ("map", {"template": "TPT", "code": "32", "version": None, "path": None}),
+    ("map", {"template": "TPT", "code": "46", "version": "7.0", "path": None}),
+    ("map", {"template": "tpt", "code": "a15", "version": None, "path": None}),
+    ("map", {"template": None, "code": None, "version": None, "path": "Bond/Seniority"}),
+    ("map", {"template": "EMT", "code": None, "version": None, "path": "Bond/Seniority"}),
+    ("map", {"template": None, "code": None, "version": None, "path": "Asset/AssetDetails/Equity/Issuer/Name"}),
     ("guide", {"topic": None}),
     ("guide", {"topic": "look-through"}),
     ("guide", {"topic": "Dachfonds Durchschau"}),
