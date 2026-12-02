@@ -1,0 +1,456 @@
+"""Answer questions from a knowledge pack: find elements, describe a place, map datapoints.
+
+Pure standard library and plain dicts in and out, so the MCP server, tests and other
+tools share one implementation. All results are JSON-serialisable and kept small: an
+agent gets the facts it asked for and can ask again for more.
+"""
+
+from __future__ import annotations
+
+import gzip
+import math
+import json
+import os
+import re
+from pathlib import Path
+
+from .schemarepo import HERE
+
+PACK_ENV = "FUNDSXML_KNOWLEDGE_PACK"
+ROOT = "/FundsXML4"
+MAX_CHILDREN = 200
+MAX_ENUM = 150
+MAX_RESULTS = 50
+
+# What people call a template -> the template id in the pack.
+TEMPLATE_ALIASES = {
+    "emt": "EMT", "mifid": "EMT", "eet": "EET", "esg": "EET", "sfdr": "EET",
+    "tpt": "TPT", "sii": "TPT", "solvency": "TPT", "solvencyii": "TPT", "solvency2": "TPT",
+    "ept": "EPT", "priips": "EPT", "cept": "EPT", "eft": "EFT", "kiid": "KIID", "emir": "EMIR",
+    "priips-kid": "PRIIPs-KID", "kid": "PRIIPs-KID",
+}
+
+
+def _vkey(v: str):
+    return [int(x) if x.isdigit() else x for x in re.split(r"[._]", v)] if v else []
+
+
+def default_pack() -> Path:
+    """$FUNDSXML_KNOWLEDGE_PACK, else the newest pack in dist/."""
+    if os.environ.get(PACK_ENV):
+        return Path(os.environ[PACK_ENV])
+    packs = sorted(
+        (HERE / "dist").glob("fundsxml-knowledge-*.json*"),
+        key=lambda p: (_vkey(p.name.removeprefix("fundsxml-knowledge-").split(".json")[0]), p.suffix == ".json"),
+    )
+    if not packs:
+        raise FileNotFoundError(f"no pack in {HERE / 'dist'}; run python3 -m fundsxml_knowledge or set {PACK_ENV}")
+    return packs[-1]
+
+
+def load_pack(path: Path) -> dict:
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _words(text: str) -> list[str]:
+    """CamelCase, snake_case and plain text -> lower-case words."""
+    text = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text)
+    text = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", text)
+    return [w for w in re.split(r"[^0-9A-Za-zÀ-ÿ]+", text.lower()) if w]
+
+
+# Places where the core model is repeated; a path through them is a second choice.
+_DETOURS = ("/Subfunds/", "/Segments/", "/Benchmarks/", "/PositionsDecomposed/", "/ShareClass/Portfolios/",
+            "/Underlyings/", "/RegulatoryReportings/", "/CountrySpecificData/")
+STOPWORDS = set("""a an and are as at be by for from has have in is it its of on or the this to was with which
+der die das den dem des ein eine einer eines und oder ist sind von vom zu zum zur im in mit für auf bei als
+""".split())
+
+
+def _detour(path: str) -> int:
+    return sum(1 for d in _DETOURS if d in path)
+
+
+def _clip(text: str | None, n: int) -> str | None:
+    if text is None or len(text) <= n:
+        return text
+    return text[: n - 1].rstrip() + "…"
+
+
+class Knowledge:
+    def __init__(self, pack: dict):
+        self.pack = pack
+        self.version = pack["schema_version"]
+        self.elements: dict[str, dict] = pack["elements"]
+        self.types: dict[str, dict] = pack["types"]
+        self.by_path: dict[str, list[str]] = {}
+        self.paths_of: dict[str, list[str]] = {}
+        for path, decl in pack["paths"]:
+            self.by_path.setdefault(path, []).append(decl)
+            self.paths_of.setdefault(decl, []).append(path)
+        self.recursive = set(pack.get("recursive_paths", []))
+        self.fields_at: dict[str, list[dict]] = {}
+        for f in pack["fields"]:
+            self.fields_at.setdefault(f["path"], []).append(f)
+        self.templates = pack["templates"]
+        # search index per declaration: name words, documentation words (en, de), and word rarity
+        self._index = []
+        df: dict[str, int] = {}
+        for decl, e in self.elements.items():
+            if decl not in self.paths_of:
+                continue  # declared but not reachable from the root
+            doc = e.get("doc", {})
+            nwords = set(_words(e["name"]))
+            dwords = set(_words(doc.get("en", ""))) | set(_words(doc.get("de", "")))
+            self._index.append((decl, e["name"].lower(), nwords, dwords))
+            for w in nwords | dwords:
+                df[w] = df.get(w, 0) + 1
+        n = len(self._index)
+        self._idf = {w: math.log((n + 1) / (c + 0.5)) for w, c in df.items()}
+        self._idf_max = math.log(n + 1)
+
+    @classmethod
+    def open(cls, path: Path | None = None) -> "Knowledge":
+        return cls(load_pack(path or default_pack()))
+
+    # ----------------------------------------------------------- helpers
+    def shortest_path(self, decl: str) -> str:
+        """The canonical place of a declaration: the main structure before its secondary copies."""
+        return min(self.paths_of[decl], key=lambda p: (_detour(p), p.count("/"), p))
+
+    def _doc(self, node: dict, lang: str, n: int | None = None) -> str | None:
+        doc = node.get("doc") or {}
+        text = doc.get(lang) or doc.get("en")
+        return _clip(text, n) if n else text
+
+    def _since(self, e: dict) -> str | None:
+        return e.get("since") or self.types.get(e.get("type") or "", {}).get("since")
+
+    def _type_summary(self, type_name: str | None) -> dict:
+        if not type_name:
+            return {}
+        if type_name.startswith(("xs:", "ds:")):
+            return {"type": type_name}
+        t = self.types.get(type_name, {})
+        out = {"type": None if t.get("anonymous") else type_name, "content": t.get("kind")}
+        if t.get("kind") == "simple":
+            out["builtin_base"] = t.get("builtin_base") or t.get("base")
+        elif t.get("text"):
+            out["text_type"] = t["text"]
+        return {k: v for k, v in out.items() if v}
+
+    def normalise_path(self, path: str) -> str:
+        """Accept /FundsXML4/a/b, a/b, prefixes (fx:a) and positions (a[2])."""
+        path = path.strip()
+        parts = [re.sub(r"\[\d+\]$", "", p.split(":")[-1]) for p in path.strip("/").split("/") if p]
+        if parts and parts[0] == "FundsXML4":
+            parts = parts[1:]
+        return "/".join([ROOT, *parts]) if parts else ROOT
+
+    def resolve(self, path: str) -> list[str]:
+        """Full paths for a full path or a unique-enough path suffix such as Position/Future/InitialMargin."""
+        p = self.normalise_path(path)
+        if p in self.by_path:
+            return [p]
+        suffix = "/" + p.removeprefix(ROOT + "/")
+        return sorted((x for x in self.by_path if x.endswith(suffix)), key=lambda x: (x.count("/"), x))
+
+    # -------------------------------------------------------------- tools
+    def overview(self) -> dict:
+        return {
+            "schema_version": self.version,
+            "source": self.pack.get("source"),
+            "counts": self.pack.get("counts"),
+            "top_level": [self.elements[c]["name"] for c in
+                          self.types[self.elements["FundsXML4"]["type"]]["children"]],
+            "templates": [
+                {k: t[k] for k in ("template", "version", "container", "fields") if t.get(k) not in (None, "")}
+                for t in self.templates
+            ],
+            "versions_with_new_elements": list(self.pack["changes"]["since"].keys()),
+        }
+
+    def find_element(self, query: str, lang: str = "en", under: str | None = None,
+                     limit: int = 15) -> dict:
+        """Rank declarations by rare query words in the name (strong) and documentation (weaker).
+
+        Declarations with the same name and documentation (the same field in several template
+        versions or contexts) are returned once, with how many there are."""
+        limit = max(1, min(limit, MAX_RESULTS))
+        q_words = [w for w in _words(query) if w not in STOPWORDS] or _words(query)
+        if not q_words:
+            return {"query": query, "results": [], "total": 0}
+        q_join = "".join(q_words)
+        under_prefix = self.normalise_path(under) if under else None
+        total_weight = sum(self._idf.get(w, self._idf_max) for w in q_words)
+        scored = []
+        for decl, lname, nwords, dwords in self._index:
+            if under_prefix and not any(p == under_prefix or p.startswith(under_prefix + "/")
+                                        for p in self.paths_of[decl]):
+                continue
+            score = covered = 0.0
+            for w in q_words:
+                idf = self._idf.get(w, self._idf_max)
+                if w in nwords:
+                    score += 3 * idf
+                    covered += idf
+                elif len(w) > 3 and any(n.startswith(w) or w.startswith(n) and len(n) > 3 for n in nwords):
+                    score += 2 * idf
+                    covered += idf
+                elif w in dwords:
+                    score += idf
+                    covered += idf
+            if score == 0:
+                continue
+            score *= (covered / total_weight) ** 2
+            if lname == q_join:
+                score *= 2
+            canonical = self.shortest_path(decl)
+            score *= 0.8 ** _detour(canonical)
+            if self.elements[decl].get("deprecated"):
+                score *= 0.5
+            scored.append((score, decl, canonical))
+        scored.sort(key=lambda x: (-x[0], x[2].count("/"), x[1]))
+        groups: dict[tuple, list] = {}
+        for score, decl, canonical in scored:
+            e = self.elements[decl]
+            key = (e["name"], (e.get("doc") or {}).get("en", ""))
+            groups.setdefault(key, []).append((score, decl, canonical))
+        results = []
+        for members in list(groups.values())[:limit]:
+            score, decl, canonical = members[0]
+            e = self.elements[decl]
+            r = {
+                "name": e["name"],
+                "path": canonical,
+                "places": sum(len(self.paths_of[d]) for _, d, _ in members),
+                **self._type_summary(e.get("type")),
+                "doc": self._doc(e, lang, 240),
+                "since": self._since(e),
+                "deprecated": e.get("deprecated"),
+            }
+            if len(members) > 1:
+                r["same_field_elsewhere"] = [c for _, _, c in members[1:6]]
+            codes = sorted({f"{f['template']} {f['version']} {f['code']}".strip()
+                            for _, d, _ in members for p in self.paths_of[d]
+                            for f in self.fields_at.get(p, []) if f["kind"] == "field"})
+            if codes:
+                r["datapoints"] = codes[:10]
+            results.append({k: v for k, v in r.items() if v is not None})
+        return {"query": query, "schema_version": self.version, "total": len(groups), "results": results}
+
+    def describe(self, path: str, attribute: str | None = None, lang: str = "en") -> dict:
+        if path.rsplit("/", 1)[-1].startswith("@"):
+            path, attribute = path.rsplit("/", 1)[0], path.rsplit("/@", 1)[-1]
+        matches = self.resolve(path)
+        if not matches:
+            return self._not_found(path)
+        if len(matches) > 1 and len({tuple(self.by_path[m]) for m in matches}) > 1:
+            # different declarations (not just the same element reused in several places)
+            return {
+                "found": False, "ambiguous": True, "schema_version": self.version,
+                "message": f"{len(matches)} paths with different declarations end with this suffix; "
+                           "give more of the path",
+                "candidates": matches[:20], "total": len(matches),
+            }
+        full = matches[0] if len(matches) == 1 else self.shortest_path(self.by_path[matches[0]][0])
+        decls = self.by_path[full]
+        out = {"found": True, "schema_version": self.version, "path": full}
+        if len(decls) > 1:
+            out["note"] = "the same name is declared in more than one choice branch; all are described"
+        descs = [self._describe_decl(full, d, attribute, lang) for d in decls]
+        if len(descs) == 1:
+            out.update(descs[0])
+        else:
+            out["declarations"] = descs
+        return out
+
+    def _describe_decl(self, path: str, decl: str, attribute: str | None, lang: str) -> dict:
+        e = self.elements[decl]
+        t = self.types.get(e.get("type") or "", {})
+        if attribute:
+            for a in t.get("attributes", []):
+                if a["name"] == attribute:
+                    out = {"kind": "attribute", "element": e["name"], "name": a["name"], "use": a["use"],
+                           **self._simple_details(a.get("type")), "doc": self._doc(a, lang)}
+                    for k in ("default", "fixed", "since", "deprecated"):
+                        if k in a:
+                            out[k] = a[k]
+                    return {k: v for k, v in out.items() if v not in (None, [], {})}
+            return {"kind": "attribute", "error": f"{e['name']} has no attribute {attribute}",
+                    "attributes": [a["name"] for a in t.get("attributes", [])]}
+        out: dict = {
+            "kind": "element", "name": e["name"], "declaration": decl, "module": e.get("module"),
+            **self._type_summary(e.get("type")),
+            "min": e["min"], "max": e["max"], "required": e["required"],
+            "choice_with": [c for c in e.get("choice", []) if c != e["name"]] or None,
+            "since": self._since(e), "deprecated": e.get("deprecated"),
+            "doc": self._doc(e, lang),
+            "examples": e.get("examples"),
+        }
+        for k in ("default", "fixed", "nillable", "identity"):
+            if k in e:
+                out[k] = e[k]
+        if t.get("kind") == "simple" or (e.get("type") or "").startswith("xs:"):
+            out.update(self._simple_details(e.get("type")))
+        elif t:
+            if t.get("text"):
+                out.update({f"text_{k}": v for k, v in self._simple_details(t["text"]).items()})
+            if t.get("base") and not self.types.get(t["base"], {}).get("anonymous"):
+                out["base_type"] = t["base"]
+            out["attributes"] = [
+                {k: v for k, v in {"name": a["name"], "use": a["use"], "type": a.get("type"),
+                                   "doc": self._doc(a, lang, 160)}.items() if v}
+                for a in t.get("attributes", [])
+            ] or None
+            children = t.get("children", [])
+            out["children"] = [self._child(c, lang) for c in children[:MAX_CHILDREN]] or None
+            if len(children) > MAX_CHILDREN:
+                out["children_total"] = len(children)
+            if t.get("asserts"):
+                out["asserts"] = t["asserts"]
+        if path in self.recursive:
+            out["recursive"] = "the type repeats an ancestor; its children are those of the ancestor"
+        fields = self.fields_at.get(path, [])
+        ranges = [f for p, fs in self.fields_at.items() if path.startswith(p + "/")
+                  for f in fs if f["kind"] == "range"]
+        if fields or ranges:
+            out["datapoints"] = [self._field(f) for f in fields + ranges]
+        others = [p for p in self.paths_of[decl] if p != path]
+        if others:
+            out["same_declaration_elsewhere"] = {"total": len(others), "paths": others[:8]}
+        return {k: v for k, v in out.items() if v not in (None, [], {})}
+
+    def _child(self, decl: str, lang: str) -> dict:
+        c = self.elements[decl]
+        out = {"name": c["name"], **self._type_summary(c.get("type")), "min": c["min"], "max": c["max"],
+               "required": c["required"], "since": self._since(c), "deprecated": c.get("deprecated") and True,
+               "choice": c.get("choice"), "doc": self._doc(c, lang, 120)}
+        return {k: v for k, v in out.items() if v not in (None, [], False) or k == "required"}
+
+    def _simple_details(self, type_name: str | None) -> dict:
+        if not type_name:
+            return {}
+        if type_name.startswith("xs:"):
+            return {"type": type_name}
+        t = self.types.get(type_name, {})
+        out: dict = {}
+        if not t.get("anonymous"):
+            out["type"] = type_name
+        if t.get("builtin_base") or t.get("base"):
+            out["builtin_base"] = t.get("builtin_base") or t.get("base")
+        if t.get("facets"):
+            out["facets"] = t["facets"]
+        if t.get("union"):
+            out["union"] = t["union"]
+        enum = t.get("enumeration") or []
+        if enum:
+            out["enumeration"] = [
+                {"value": v["value"], **({"doc": _clip(v["doc"].get("en"), 160)} if v.get("doc") else {})}
+                for v in enum[:MAX_ENUM]
+            ]
+            if len(enum) > MAX_ENUM:
+                out["enumeration_total"] = len(enum)
+        if t.get("doc") and not t.get("anonymous"):
+            out["type_doc"] = _clip(t["doc"].get("en"), 300)
+        return out
+
+    def _not_found(self, path: str) -> dict:
+        p = self.normalise_path(path)
+        parts = p.split("/")
+        nearest = ROOT
+        for i in range(len(parts), 1, -1):
+            cand = "/".join(parts[:i])
+            if cand in self.by_path:
+                nearest = cand
+                break
+        decl = self.by_path[nearest][0]
+        t = self.types.get(self.elements[decl].get("type") or "", {})
+        last = parts[-1]
+        similar = [self.shortest_path(d) for d, lname, _, _ in self._index if lname == last.lower()][:10]
+        return {
+            "found": False, "schema_version": self.version, "path": p,
+            "nearest_existing_path": nearest,
+            "children_of_nearest": [self.elements[c]["name"] for c in t.get("children", [])],
+            "same_name_elsewhere": similar or None,
+        }
+
+    def _field(self, f: dict) -> dict:
+        out = {"template": f["template"], "version": f["version"], "code": f["code"]}
+        if f["kind"] == "range":
+            out["code"] = f"{f['code']}-{f['to']}"
+            out["range"] = True
+        if f.get("label"):
+            out["label"] = f["label"]
+        out["path"] = f["path"]
+        return out
+
+    def template_id(self, template: str) -> str | None:
+        key = template.strip().lower().replace(" ", "").replace("_", "")
+        if key in TEMPLATE_ALIASES:
+            return TEMPLATE_ALIASES[key]
+        known = {t["template"].lower(): t["template"] for t in self.templates}
+        return known.get(key)
+
+    def map_field(self, template: str | None = None, code: str | None = None, version: str | None = None,
+                  path: str | None = None) -> dict:
+        """Datapoint -> element path, or element path -> datapoints."""
+        if path:
+            matches = self.resolve(path)
+            if len(matches) != 1:
+                return {"found": False, "message": "path not found or ambiguous", "candidates": matches[:20]}
+            full = matches[0]
+            hits = [f for f in self.fields_at.get(full, [])]
+            hits += [f for p, fs in self.fields_at.items() if full.startswith(p + "/") for f in fs
+                     if f["kind"] == "range"]
+            tid = self.template_id(template) if template else None
+            hits = [f for f in hits if not tid or f["template"] == tid]
+            return {"found": bool(hits), "schema_version": self.version, "path": full,
+                    "datapoints": [self._field(f) for f in hits]}
+
+        if not template:
+            return {"error": "give template and code, or path"}
+        tid = self.template_id(template)
+        versions = sorted({t["version"] for t in self.templates if t["template"] == tid}, key=_vkey)
+        if not tid or not versions:
+            return {"error": f"unknown template {template}",
+                    "templates": sorted({t["template"] for t in self.templates})}
+        ver = version or versions[-1]
+        if ver not in versions:
+            # accept "4.3" for "4.3", "8" for "8.0", "V1.1.3" for "1.1.3"
+            v2 = ver.lstrip("vV")
+            ver = next((v for v in versions if v == v2 or v == v2 + ".0"), None)
+            if ver is None:
+                return {"error": f"{tid} has no version {version}", "versions": versions}
+        fields = [f for f in self.pack["fields"] if f["template"] == tid and f["version"] == ver]
+        if not code:
+            return {"template": tid, "version": ver, "versions": versions,
+                    "datapoints": len([f for f in fields if f["kind"] == "field"]),
+                    "message": "give code to look one up"}
+        c = code.strip()
+        exact = [f for f in fields if f["kind"] == "field" and f["code"].lower() == c.lower()]
+        if not exact and c.isdigit():  # "56" vs "A56", "5115" vs "05115"
+            exact = [f for f in fields if f["kind"] == "field"
+                     and (f["code"].lstrip("A").lstrip("0") == c.lstrip("0"))]
+        ranges = []
+        if c.isdigit():
+            n = int(c)
+            ranges = [f for f in fields if f["kind"] == "range" and int(f["code"]) <= n <= int(f["to"])]
+            ranges.sort(key=lambda f: int(f["to"]) - int(f["code"]))
+        out = {"template": tid, "version": ver, "code": c, "schema_version": self.version,
+               "found": bool(exact or ranges), "datapoints": [self._field(f) for f in exact]}
+        if ranges:
+            out["within_ranges"] = [self._field(f) for f in ranges[:5]]
+            if not exact:
+                out["note"] = ("the schema documents this datapoint only as part of a group; "
+                               "describe the narrowest range path to see its children")
+        if len(exact) > 1:
+            out["note"] = "the code is documented at more than one element; check the labels"
+        if not out["found"]:
+            other = sorted({f["version"] for f in self.pack["fields"]
+                            if f["template"] == tid and f["code"].lower() == c.lower()}, key=_vkey)
+            if other:
+                out["found_in_versions"] = other
+        return out

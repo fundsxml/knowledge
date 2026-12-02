@@ -1,0 +1,130 @@
+"""Tests for the lookups behind the MCP tools, against a pack built from the schema checkout."""
+
+import asyncio
+import json
+import unittest
+
+from fundsxml_knowledge.lookup import Knowledge
+
+from .test_pack import REPO, build
+
+try:
+    from mcp import Client
+
+    from fundsxml_knowledge.server import create_server
+except ImportError:  # the server extra is optional
+    Client = None
+
+FUND = "/FundsXML4/Funds/Fund"
+POS = f"{FUND}/FundDynamicData/Portfolios/Portfolio/Positions/Position"
+
+
+@unittest.skipIf(REPO is None, "no FundsXML schema checkout")
+class LookupTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.k = Knowledge(build("4.2.12"))
+
+    def names(self, query, **kw):
+        return [(r["name"], r["path"]) for r in self.k.find_element(query, **kw)["results"]]
+
+    # ------------------------------------------------------------ find
+    def test_find_by_meaning(self):
+        self.assertEqual(self.names("initial margin future")[0], ("InitialMargin", f"{POS}/Future/InitialMargin"))
+        top = self.names("net asset value per share", limit=3)
+        self.assertIn(("NavPrice", f"{FUND}/SingleFund/ShareClasses/ShareClass/Prices/Price/NavPrice"), top)
+
+    def test_find_german(self):
+        self.assertEqual(self.names("Rücknahmepreis", lang="de")[0][0], "RedemptionPrice")
+
+    def test_find_groups_copies_and_restricts(self):
+        r = self.k.find_element("ISIN", limit=50)["results"]
+        self.assertEqual(len({(x["name"], x["path"]) for x in r}), len(r))
+        only_assets = self.names("ISIN", under="/FundsXML4/AssetMasterData")
+        self.assertTrue(all(p.startswith("/FundsXML4/AssetMasterData/") for _, p in only_assets))
+
+    # -------------------------------------------------------- describe
+    def test_describe_by_tail_uses_canonical_path(self):
+        d = self.k.describe("Position/Future/InitialMargin")
+        self.assertTrue(d["found"])
+        self.assertEqual(d["path"], f"{POS}/Future/InitialMargin")
+        self.assertEqual((d["kind"], d["type"], d["since"], d["required"]), ("element", "FundAmountType", "4.2.12", False))
+        self.assertGreater(d["same_declaration_elsewhere"]["total"], 10)
+
+    def test_describe_enumeration_and_choice(self):
+        d = self.k.describe("ShareClass/RedemptionRestrictions/RedemptionAllowance/Period")
+        self.assertEqual({e["value"] for e in d["enumeration"]}, {"CALENDAR_MONTH", "CALENDAR_HALF_YEAR", "CALENDAR_YEAR"})
+        fund = self.k.describe(FUND)
+        self.assertEqual([c["name"] for c in fund["children"] if c.get("choice")], ["SingleFund", "Subfunds"])
+        self.assertIn("benchmarkDynamicRef", [i["name"] for i in fund["identity"]])
+
+    def test_describe_deprecated_alternative(self):
+        uk2 = "/FundsXML4/RegulatoryReportings/DirectReporting/EMT_V4_3/FinancialInstrument/AdditionalInformationUK2"
+        children = {c["name"]: c for c in self.k.describe(uk2)["children"]}
+        self.assertTrue(children["OtherSpecificInvestmentNeed"]["deprecated"])
+        self.assertEqual(children["ProducesClientFacingDisclosuresUK"]["since"], "4.2.12")
+
+    def test_describe_attribute(self):
+        d = self.k.describe("AssetMasterData/Asset/Identifiers/OtherID/@ListedType")
+        self.assertEqual(d["kind"], "attribute")
+        self.assertIn("enumeration", d)
+
+    def test_describe_unknown_path_points_to_nearest(self):
+        d = self.k.describe("/FundsXML4/Funds/Fund/Price")
+        self.assertFalse(d["found"])
+        self.assertEqual(d["nearest_existing_path"], FUND)
+        self.assertIn("FundDynamicData", d["children_of_nearest"])
+
+    def test_describe_ambiguous_tail(self):
+        d = self.k.describe("Price")
+        self.assertTrue(d.get("ambiguous"))
+
+    # ------------------------------------------------------- map_field
+    def test_map_code_to_path(self):
+        r = self.k.map_field("Solvency II", "12", "8")
+        self.assertEqual(r["version"], "8.0")
+        self.assertTrue(r["datapoints"][0]["path"].endswith("/Position/CICCodeOfTheInstrument"))
+
+    def test_map_default_version_and_unknown_code(self):
+        r = self.k.map_field("EMT", "07010")
+        self.assertEqual(r["version"], "4.3")
+        self.assertFalse(r["found"])
+        self.assertEqual(r["found_in_versions"], ["1.0"])
+
+    def test_map_eet_range(self):
+        r = self.k.map_field("EET", "31060", "1.1.3")
+        self.assertEqual(r["within_ranges"][0]["label"], "Unadjusted_Gender_Pay_Gap")
+
+    def test_map_path_to_codes(self):
+        p = "EMT_V4_3/FinancialInstrument/TargetMarket/ClientObjectives/OtherSpecificInvestmentNeed"
+        self.assertEqual([d["code"] for d in self.k.map_field(path=p)["datapoints"]], ["05115"])
+
+    def test_overview(self):
+        o = self.k.overview()
+        self.assertEqual(o["schema_version"], "4.2.12")
+        self.assertIn("RegulatoryReportings", o["top_level"])
+
+    def test_results_are_json(self):
+        for r in (self.k.find_element("price"), self.k.describe(FUND), self.k.map_field("TPT", "12")):
+            json.dumps(r)
+
+
+@unittest.skipIf(REPO is None or Client is None, "no schema checkout or no mcp package")
+class ServerTest(unittest.TestCase):
+    def test_tools_over_mcp(self):
+        server = create_server(Knowledge(build("4.2.12")))
+
+        async def run():
+            async with Client(server) as c:
+                names = [t.name for t in (await c.list_tools()).tools]
+                r = await c.call_tool("map_field", {"template": "TPT", "code": "12"})
+                return names, r
+
+        names, r = asyncio.run(run())
+        self.assertEqual(sorted(names), ["describe", "find_element", "map_field", "schema_overview"])
+        self.assertFalse(r.is_error)
+        self.assertTrue(r.structured_content["found"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -22,6 +22,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - name: Install (with the MCP server extra)
+        run: pip install -e '.[server]'
       - name: Tests
         run: python -m unittest -v
       - name: Build packs (schema master and latest release tag)

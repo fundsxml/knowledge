@@ -11,7 +11,7 @@ serve their lookup tools from it. It is derived from the schema only, so it is v
 
 ## Usage
 
-Needs Python 3.12 or later, no other packages, and a checkout of the schema repository.
+Needs Python 3.12 or later and a checkout of the schema repository; the generator uses no other packages.
 
 ```bash
 git clone https://github.com/fundsxml/schema.git ../schema
@@ -66,6 +66,33 @@ and a datapoint:
   single datapoints. A curated mapping table is a later step.
 - Mapping from regulation-neutral core elements (positions, assets) to TPT datapoints is not derived yet.
 - `xs:assert`, `xs:key`/`xs:keyref` and `xs:unique` are recorded as written, not evaluated.
+
+## MCP server (prototype)
+
+`fundsxml_knowledge.server` serves a pack to AI agents over the
+[Model Context Protocol](https://modelcontextprotocol.io): local, stdio, read-only, no network. It needs the
+`mcp` package; the lookups themselves (`lookup.py`) use the standard library only.
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e '.[server]'
+python3 -m fundsxml_knowledge                       # build a pack into dist/ first
+
+# Claude Code, in the folder you work in (e.g. the schema checkout):
+claude mcp add fundsxml -- /path/to/knowledge/.venv/bin/fundsxml-mcp
+```
+
+Other clients take `{"command": "/path/to/knowledge/.venv/bin/fundsxml-mcp", "args": ["--pack", "…"]}`. Without
+`--pack` it serves `$FUNDSXML_KNOWLEDGE_PACK` or the newest pack in `dist/`.
+
+| Tool | Question it answers |
+|---|---|
+| `schema_overview` | Which version, which top-level blocks, which templates in which versions? |
+| `find_element` | Where does a value go? Words in English or German against names and documentation; copies of the same field are grouped, the core model ranks before template copies. |
+| `describe` | What is allowed at this path? Type, cardinality, choice, codes, facets, documentation, `@since`/`@deprecated`, attributes, children, `key`/`keyref`, datapoints. A unique tail (`Position/Future/InitialMargin`) is enough; a wrong path returns the nearest existing one. |
+| `map_field` | Datapoint ↔ element: `TPT 12`, `EMT 00096`, `EET 31060` (as a range), or all datapoints of a path. |
+
+The server does not read or validate documents; use an XSD 1.1 validator, or `fxt-cli mcp`
+([FreeXmlToolkit](https://github.com/karlkauc/FreeXmlToolkit)) next to it.
 
 ## Release checks: `diff`
 
