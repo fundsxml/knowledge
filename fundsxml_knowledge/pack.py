@@ -161,10 +161,23 @@ class PackBuilder:
             out["union"] = st.union
         if st.facets:
             out["facets"] = st.facets
-        if st.enumeration:
-            out["enumeration"] = st.enumeration
+        enumeration = st.enumeration or self.inherited_enumeration(st.base)
+        if enumeration:
+            out["enumeration"] = enumeration
         out.update(st.ann.to_json())
         return out
+
+    def inherited_enumeration(self, name: str | None) -> list[dict]:
+        """The codes of the nearest base type that has some: a restriction without its own enumeration keeps
+        the codes of its base (AssetType restricts AssetTypeType only by length)."""
+        seen = set()
+        while name and name in self.s.simple_types and name not in seen:
+            seen.add(name)
+            st = self.s.simple_types[name]
+            if st.enumeration:
+                return st.enumeration
+            name = st.base
+        return []
 
     def builtin_base(self, name: str | None) -> str | None:
         seen = set()

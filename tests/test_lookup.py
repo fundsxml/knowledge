@@ -112,7 +112,11 @@ class LookupTest(unittest.TestCase):
     def test_describe_shows_codes_of_children(self):
         children = {c["name"]: c for c in self.k.describe("Asset")["children"]}
         self.assertEqual(children["InfrastructureInvestmentKind"]["values"], ["Project", "Corporate"])
-        self.assertNotIn("values", children["AssetType"])  # codes only in the documentation
+        # AssetType restricts AssetTypeType only by length: its codes come from the base type
+        self.assertIn("AC", children["AssetType"]["values"])
+        codes = {e["value"]: e.get("doc", "") for e in self.k.describe("Asset/AssetType")["enumeration"]}
+        self.assertEqual(len(codes), 23)
+        self.assertIn("AssetDetails/Account", codes["AC"])
 
     def test_map_eet_range(self):
         r = self.k.map_field("EET", "31060", "1.1.3")
