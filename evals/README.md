@@ -43,6 +43,9 @@ python3 evals/run_local.py ... --model qwen3:8b --per-category all     # all que
 FreeXmlToolkit must have the FundsXML extension on and a knowledge pack for the schema version installed. On a
 CPU a run of 24 questions takes about four hours. First result (qwen3:8b, `results/20261203-095001-*`):
 none 2/24, fxt 5/24, fxt+knowledge 15/24. After synonyms, allowed values in `map_field` and compact output
-(`results/20261203-141728-*`, fxt+knowledge only): 20/24.
+(`results/20261203-141728-*`, fxt+knowledge only): 20/24. With a fallback in FXT's `schema_describe` that
+offers declared paths with the same ending (`results/20261203-202643-*`): 17/24. The model got the right paths
+but did not look them up, and changed which tool it called first on two questions: an 8B model's score moves by
+a few questions with small changes to the tool descriptions.
 
 Add a question whenever an agent got something wrong in real work; that is what the set is for.
