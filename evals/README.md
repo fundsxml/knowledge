@@ -42,6 +42,7 @@ python3 evals/run_local.py ... --model qwen3:8b --per-category all     # all que
 
 FreeXmlToolkit must have the FundsXML extension on and a knowledge pack for the schema version installed. On a
 CPU a run of 24 questions takes about four hours. First result (qwen3:8b, `results/20261203-095001-*`):
-none 2/24, fxt 5/24, fxt+knowledge 15/24.
+none 2/24, fxt 5/24, fxt+knowledge 15/24. After synonyms, allowed values in `map_field` and compact output
+(`results/20261203-141728-*`, fxt+knowledge only): 20/24.
 
 Add a question whenever an agent got something wrong in real work; that is what the set is for.
