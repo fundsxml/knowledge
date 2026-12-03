@@ -133,11 +133,12 @@ def create_server(packs: "Packs | Knowledge") -> MCPServer:
         """What the schema allows at one element path: type and built-in base, min/max/required,
         choice alternatives, facets and enumeration codes, documentation, @since/@deprecated,
         attributes, children (with their cardinality), key/keyref constraints, datapoints, and
-        other places the same declaration is used; children with a code list show their codes.
+        other places the same declaration is used; children with a code list show their codes and
+        what each code means.
         Give a full path from /FundsXML4 or a unique tail (Position/Future/InitialMargin,
         RedemptionAllowance/Period): you need not know the full path. 'attribute' (or a trailing /@name) describes an
-        attribute instead. If the path does not exist, the nearest existing path and its children
-        are returned."""
+        attribute instead. A guessed path close to a real one (Bond/Issuer/LEI) describes the real one and says so
+        in requested_path; otherwise the nearest existing path, its children and similar_paths are returned."""
         k = packs.get(schema_version)
         if isinstance(k, dict):
             return k

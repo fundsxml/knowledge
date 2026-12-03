@@ -117,6 +117,22 @@ class LookupTest(unittest.TestCase):
         codes = {e["value"]: e.get("doc", "") for e in self.k.describe("Asset/AssetType")["enumeration"]}
         self.assertEqual(len(codes), 23)
         self.assertIn("AssetDetails/Account", codes["AC"])
+        self.assertEqual(children["AssetType"]["value_meanings"]["AC"], "Account")
+
+    def test_describe_resolves_a_close_guess(self):
+        # a name missing in the middle, a plural s, a wrong start: still one element, described directly
+        d = self.k.describe("/FundsXML4/Asset/AssetDetails/Bond/Issuer/LEI")
+        self.assertTrue(d["found"])
+        self.assertEqual(d["path"], "/FundsXML4/AssetMasterData/Asset/AssetDetails/Bond/Issuer/Identifiers/LEI")
+        self.assertEqual(d["requested_path"], "/FundsXML4/Asset/AssetDetails/Bond/Issuer/LEI")
+        self.assertEqual(self.k.describe("Fund/Identifier/LEI")["path"], FUND + "/Identifiers/LEI")
+
+    def test_describe_offers_similar_paths_for_a_far_guess(self):
+        # Funds/Fund has no UniqueID; the nearest one, in a benchmark, is too far away to be described
+        d = self.k.describe("/FundsXML4/Portfolio/Position/UniqueID")
+        self.assertFalse(d["found"])
+        self.assertEqual(d["similar_paths"], [FUND + "/FundDynamicData/Portfolios/Portfolio/Positions/Position/UniqueID"])
+        self.assertFalse(self.k.describe(FUND + "/UniqueID")["found"])
 
     def test_map_eet_range(self):
         r = self.k.map_field("EET", "31060", "1.1.3")

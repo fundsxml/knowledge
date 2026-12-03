@@ -23,6 +23,8 @@ MAX_ENUM = 150
 MAX_RESULTS = 50
 MAX_CHILD_VALUES = 40
 MAX_FIELD_VALUES = 60
+MAX_SIMILAR = 10
+MAX_MEANING = 40
 
 # What people call a template -> the template id in the pack.
 TEMPLATE_ALIASES = {
@@ -99,6 +101,30 @@ def _clip(text: str | None, n: int) -> str | None:
     if text is None or len(text) <= n:
         return text
     return text[: n - 1].rstrip() + "…"
+
+
+def _meaning(doc: str | None) -> str | None:
+    """A code's meaning in a few words: its English doc up to the first ';', and before a ':' if it has one."""
+    if not doc:
+        return None
+    short = doc.split(";", 1)[0].split(":", 1)[0].strip()
+    return _clip(short, MAX_MEANING)
+
+
+def _same_name(a: str, b: str) -> bool:
+    return a == b or a == b + "s" or b == a + "s"
+
+
+def _in_order(wanted: list[str], have: list[str]) -> int:
+    """How many of `wanted` occur in `have` in the same order, matched from the end."""
+    n, j = 0, len(have) - 1
+    for w in reversed(wanted):
+        k = j
+        while k >= 0 and not _same_name(have[k], w):
+            k -= 1
+        if k >= 0:
+            n, j = n + 1, k - 1
+    return n
 
 
 class Knowledge:
@@ -284,9 +310,13 @@ class Knowledge:
     def describe(self, path: str, attribute: str | None = None, lang: str = "en") -> dict:
         if path.rsplit("/", 1)[-1].startswith("@"):
             path, attribute = path.rsplit("/", 1)[0], path.rsplit("/@", 1)[-1]
-        matches = self.resolve(path)
+        matches, guessed = self.resolve(path), None
         if not matches:
-            return self._not_found(path)
+            # a guessed path: if the declared paths most like it are all the same element, describe that one
+            close, matches = self._similar_paths(path)
+            if not close or len({tuple(self.by_path[m]) for m in matches}) > 1:
+                return self._not_found(path, matches)
+            guessed = self.normalise_path(path)
         if len(matches) > 1 and len({tuple(self.by_path[m]) for m in matches}) > 1:
             # different declarations (not just the same element reused in several places)
             return {
@@ -295,9 +325,12 @@ class Knowledge:
                            "give more of the path",
                 "candidates": matches[:20], "total": len(matches),
             }
-        full = matches[0] if len(matches) == 1 else self.shortest_path(self.by_path[matches[0]][0])
+        full = matches[0] if len(matches) == 1 or guessed else self.shortest_path(self.by_path[matches[0]][0])
         decls = self.by_path[full]
         out = {"found": True, "schema_version": self.version, "path": full}
+        if guessed:
+            out["requested_path"] = guessed
+            out["resolved"] = "nothing is declared at the requested path; this is the element whose path is most like it"
         if len(decls) > 1:
             out["note"] = "the same name is declared in more than one choice branch; all are described"
         descs = [self._describe_decl(full, d, attribute, lang) for d in decls]
@@ -370,6 +403,9 @@ class Knowledge:
                "choice": c.get("choice"), "doc": self._doc(c, lang, 120),
                "values": [v["value"] for v in enum] if 0 < len(enum := self._enumeration(c)) <= MAX_CHILD_VALUES
                else None}
+        meanings = {v["value"]: m for v in enum if (m := _meaning((v.get("doc") or {}).get("en")))}
+        if out["values"] and meanings:
+            out["value_meanings"] = meanings
         return {k: v for k, v in out.items() if k in ("min", "max", "required") or v not in (None, [], False)}
 
     def _enumeration(self, e: dict) -> list[dict]:
@@ -406,7 +442,30 @@ class Knowledge:
             out["type_doc"] = _clip(t["doc"].get("en"), 300)
         return out
 
-    def _not_found(self, path: str) -> dict:
+    def _similar_paths(self, path: str) -> tuple[bool, list[str]]:
+        """For a path that does not exist: the declared paths that end in the same element name and contain the
+        most of its other names in the same order, gaps allowed, and of those the ones with the fewest names of
+        their own, shortest first. Names are compared without case, all but the last also with or without a plural
+        s. The flag says whether they are close: at least two names shared and no more names of their own than
+        shared ones. (False, []) when not even the last name is declared anywhere."""
+        names = [x.lower() for x in self.normalise_path(path).split("/")[2:]]
+        if not names:
+            return False, []
+        best, found = (0, 0), []
+        for x in self.by_path:
+            have = x.lower().split("/")[2:]
+            if not have or have[-1] != names[-1]:
+                continue
+            shared = 1 + _in_order(names[:-1], have[:-1])
+            rank = (shared, shared - len(have))
+            if rank > best:
+                best, found = rank, [x]
+            elif rank == best:
+                found.append(x)
+        shared, own = best[0], -best[1]
+        return shared >= 2 and own <= shared, sorted(found, key=lambda x: (x.count("/"), x))
+
+    def _not_found(self, path: str, similar: list[str] | None = None) -> dict:
         p = self.normalise_path(path)
         parts = p.split("/")
         nearest = ROOT
@@ -417,13 +476,15 @@ class Knowledge:
                 break
         decl = self.by_path[nearest][0]
         t = self.types.get(self.elements[decl].get("type") or "", {})
-        last = parts[-1]
-        similar = [self.shortest_path(d) for d, lname, _, _ in self._index if lname == last.lower()][:10]
+        groups: dict[tuple, str] = {}  # one path for each declaration, the shortest first
+        for m in similar or []:
+            groups.setdefault(tuple(self.by_path[m]), m)
         return {
             "found": False, "schema_version": self.version, "path": p,
             "nearest_existing_path": nearest,
             "children_of_nearest": [self.elements[c]["name"] for c in t.get("children", [])],
-            "same_name_elsewhere": similar or None,
+            **({"similar_paths": list(groups.values())[:MAX_SIMILAR]} if groups else {}),
+            **({"similar_paths_total": len(groups)} if len(groups) > MAX_SIMILAR else {}),
         }
 
     def _field(self, f: dict) -> dict:
