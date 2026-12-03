@@ -89,9 +89,9 @@ serves every pack in it, by default the newest released version, and each tool t
 | Tool | Question it answers |
 |---|---|
 | `schema_overview` | Which version, which top-level blocks, which templates in which versions? |
-| `find_element` | Where does a value go? Words in English or German against names and documentation; copies of the same field are grouped, the core model ranks before template copies. |
+| `find_element` | Where does a value go? Words in English or German against names and documentation; copies of the same field are grouped, the core model ranks before template copies; `synonyms.json` maps everyday words (`Rückgabefrist`, `redeem`) to the schema's. |
 | `describe` | What is allowed at this path? Type, cardinality, choice, codes, facets, documentation, `@since`/`@deprecated`, attributes, children, `key`/`keyref`, datapoints. A unique tail (`Position/Future/InitialMargin`) is enough; a wrong path returns the nearest existing one. |
-| `map_field` | Datapoint ↔ element: `TPT 12`, `EMT 00096`, `EET 31060` (as a range), or all datapoints of a path. |
+| `map_field` | Datapoint ↔ element: `TPT 12`, `EMT 00096`, `EET 31060` (as a range), or all datapoints of a path; a datapoint with a code list comes with its allowed values. |
 | `modelling_guide` | How FundsXML models references, currencies, umbrellas, look-through, core vs templates, versions: curated rules from `rules/`. |
 | `changes` | What a schema version added (or everything since a version), with CHANGELOG sections, and what is deprecated. |
 | `skeleton` | A minimal document with the required elements and the way to the paths you name, placeholder values of the right types. |
@@ -134,6 +134,14 @@ convert (`TPT.json`, `EMT.json`, `EET.json`). Paths start with an alias (`Asset`
 `ControlData`) and may use `*` for one element. The generator makes them full paths per schema version;
 `map_field` returns them as `core_sources` of a datapoint, and for a core path the datapoints it feeds as
 `feeds_datapoints`. TPT up to V7 numbers its fields `A46` where V8 writes `46`; both find the same sources.
+
+## Search synonyms
+
+`synonyms.json` maps words people search with to words the schema uses: German terms (`Rückgabefrist` → notice,
+redemption), and English verbs and synonyms (`redeem` → redemption). Keys and values are single lower-case words with
+umlauts written as `ae`, `oe`, `ue`, `ss`, as the search compares them. A query word matches an element when the word
+or one of its synonyms does. The generator puts the map into the pack. When a search in real work finds nothing, add
+the word.
 
 ## Releases
 

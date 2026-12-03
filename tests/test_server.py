@@ -36,6 +36,7 @@ class PacksTest(unittest.TestCase):
             self.assertEqual(packs.default, "4.2.11")
             self.assertEqual(packs.get(None).version, "4.2.11")
             self.assertEqual(packs.get("v4.2.9").version, "4.2.9")
+            self.assertEqual(packs.get("4.2.12").version, "4.2.12-unreleased")  # asked for by its number
             self.assertIn("error", packs.get("3.0"))
             for v in packs.versions:
                 packs.get(v)

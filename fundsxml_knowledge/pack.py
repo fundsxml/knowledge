@@ -26,6 +26,7 @@ from .xsdmodel import (
 FORMAT_VERSION = 1
 RULES_DIR = Path(__file__).resolve().parent.parent / "rules"
 SOURCES_DIR = Path(__file__).resolve().parent.parent / "sources"
+SYNONYMS_FILE = Path(__file__).resolve().parent.parent / "synonyms.json"
 _PORTFOLIO = "/FundsXML4/Funds/Fund/FundDynamicData/Portfolios/Portfolio"
 # the first segment of a path in sources/*.json
 SOURCE_ALIASES = {
@@ -423,6 +424,16 @@ def load_sources(folder: Path) -> list[dict]:
     return out
 
 
+def load_synonyms(file: Path) -> dict[str, list[str]]:
+    """Curated search synonyms: synonyms.json, word -> words of the schema."""
+    data = json.loads(file.read_text(encoding="utf-8"))["synonyms"]
+    for k, vs in data.items():
+        for w in [k, *vs]:
+            if not re.fullmatch(r"[0-9a-z]+", w):
+                raise ValueError(f"{file.name}: '{w}' is not one lower-case word without umlauts")
+    return dict(sorted(data.items()))
+
+
 def _sources_for(sources: list[dict], known: list[str]) -> list[dict]:
     """The sources with their paths made full (* is one element) for this schema version."""
     out = []
@@ -445,7 +456,8 @@ def _sources_for(sources: list[dict], known: list[str]) -> list[dict]:
 
 
 def build_pack(schema: Schema, version: str, source: dict, changelog_text: str | None,
-               rules: list[dict] | None = None, sources: list[dict] | None = None) -> dict:
+               rules: list[dict] | None = None, sources: list[dict] | None = None,
+               synonyms: dict[str, list[str]] | None = None) -> dict:
     b = PackBuilder(schema)
     paths, recursive = b.build_paths()
     fields, templates = b.build_fields(paths)
@@ -474,6 +486,7 @@ def build_pack(schema: Schema, version: str, source: dict, changelog_text: str |
         "rules": _rules_for(rules if rules is not None else load_rules(RULES_DIR), {p for p, _ in paths}),
         "sources": _sources_for(sources if sources is not None else load_sources(SOURCES_DIR),
                                 sorted({p for p, _ in paths})),
+        "synonyms": synonyms if synonyms is not None else load_synonyms(SYNONYMS_FILE),
         "warnings": sorted(set(b.warnings)),
     }
 

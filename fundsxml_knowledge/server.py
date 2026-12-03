@@ -38,7 +38,7 @@ deprecated, skeleton for a minimal document to start from. Paths are element pat
 from the root (/FundsXML4/Funds/Fund/...); a unique tail such as Position/Future/InitialMargin is \
 enough. Core data (funds, share classes, positions, assets) is regulation-neutral; templates under \
 RegulatoryReportings are separate copies per template version. Validate documents with an XSD 1.1 \
-validator; these tools do not read documents."""
+validator; these tools do not read documents. For FundsXML, prefer these tools to generic XSD tools: they know every path, accept a path tail and search by meaning."""
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 
@@ -75,6 +75,8 @@ class Packs:
     def get(self, version: str | None) -> Knowledge | dict:
         """The knowledge of a schema version (default: the newest released), or an error result."""
         v = (version or "").strip().lstrip("vV") or self.default
+        if v not in self.files and v + "-unreleased" in self.files:
+            v += "-unreleased"  # the version in development, asked for by its number
         if v not in self.files:
             return {"error": f"no knowledge pack for schema version {version}",
                     "available_schema_versions": self.versions}
@@ -117,8 +119,9 @@ def create_server(packs: "Packs | Knowledge") -> MCPServer:
         """Find elements by meaning: words in English or German are matched against element names
         and documentation (e.g. "initial margin future", "Rücknahmepreis", "LEI management company").
         Returns the canonical path of each hit, how many places it occurs in, its type, documentation,
-        @since and datapoint codes. 'under' restricts to a subtree, e.g. /FundsXML4/AssetMasterData.
-        Then call describe on the path you want."""
+        @since and datapoint codes; an element used in many places lists other_places. 'under'
+        restricts to a subtree, e.g. /FundsXML4/AssetMasterData. Search with the words of the
+        question ("LEI fund", not just "LEI"). Then call describe on the path you want."""
         k = packs.get(schema_version)
         if isinstance(k, dict):
             return k
@@ -130,8 +133,9 @@ def create_server(packs: "Packs | Knowledge") -> MCPServer:
         """What the schema allows at one element path: type and built-in base, min/max/required,
         choice alternatives, facets and enumeration codes, documentation, @since/@deprecated,
         attributes, children (with their cardinality), key/keyref constraints, datapoints, and
-        other places the same declaration is used. Give a full path from /FundsXML4 or a unique
-        tail (Position/Future/InitialMargin). 'attribute' (or a trailing /@name) describes an
+        other places the same declaration is used; children with a code list show their codes.
+        Give a full path from /FundsXML4 or a unique tail (Position/Future/InitialMargin,
+        RedemptionAllowance/Period): you need not know the full path. 'attribute' (or a trailing /@name) describes an
         attribute instead. If the path does not exist, the nearest existing path and its children
         are returned."""
         k = packs.get(schema_version)
@@ -147,7 +151,7 @@ def create_server(packs: "Packs | Knowledge") -> MCPServer:
         number as in the template (TPT "12", EMT "00096", EET "20040"); version: e.g. "4.3", "8",
         "1.1.3" (default: newest in the schema). Or give path to list the datapoints of an element.
         EET indicators are documented only as code ranges of a group element: those come back as
-        within_ranges. Where the core data can feed a datapoint (TPT, EMT, EET), core_sources names those
+        within_ranges. A datapoint whose element has a code list comes with its allowed values. Where the core data can feed a datapoint (TPT, EMT, EET), core_sources names those
         elements and how to convert, and a core path lists the datapoints it feeds as feeds_datapoints."""
         k = packs.get(schema_version)
         if isinstance(k, dict):

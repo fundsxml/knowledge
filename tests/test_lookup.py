@@ -37,6 +37,18 @@ class LookupTest(unittest.TestCase):
     def test_find_german(self):
         self.assertEqual(self.names("Rücknahmepreis", lang="de")[0][0], "RedemptionPrice")
 
+    def test_find_with_synonyms_and_umlauts(self):
+        # the German documentation writes "Ruecknahme"; Rückgabefrist is not a word of the schema at all
+        top = [n for n, _ in self.names("gesetzliche Rückgabefrist", lang="de", limit=3)]
+        self.assertIn("NoticePeriodMonths", top)
+        self.assertEqual(self.names("Rückgabefreibetrag", lang="de")[0][0], "RedemptionAllowance")
+        self.assertIn("RedemptionAllowance", [n for n, _ in self.names("redeem per half year", limit=3)])
+        self.assertEqual(self.names("Ruecknahmepreis", lang="de")[0][0], "RedemptionPrice")
+
+    def test_find_lists_other_places(self):
+        lei = next(r for r in self.k.find_element("LEI")["results"] if r["places"] > 100)
+        self.assertIn(f"{FUND}/Identifiers/LEI", lei["other_places"])
+
     def test_find_groups_copies_and_restricts(self):
         r = self.k.find_element("ISIN", limit=50)["results"]
         self.assertEqual(len({(x["name"], x["path"]) for x in r}), len(r))
@@ -92,6 +104,15 @@ class LookupTest(unittest.TestCase):
         self.assertEqual(r["version"], "4.3")
         self.assertFalse(r["found"])
         self.assertEqual(r["found_in_versions"], ["1.0"])
+
+    def test_map_field_gives_allowed_values(self):
+        dp = self.k.map_field("EMT", "05115")["datapoints"][0]
+        self.assertEqual([v["value"] for v in dp["values"]], ["N", "I", "O"])
+
+    def test_describe_shows_codes_of_children(self):
+        children = {c["name"]: c for c in self.k.describe("Asset")["children"]}
+        self.assertEqual(children["InfrastructureInvestmentKind"]["values"], ["Project", "Corporate"])
+        self.assertNotIn("values", children["AssetType"])  # codes only in the documentation
 
     def test_map_eet_range(self):
         r = self.k.map_field("EET", "31060", "1.1.3")

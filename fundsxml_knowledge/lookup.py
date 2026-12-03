@@ -21,6 +21,8 @@ ROOT = "/FundsXML4"
 MAX_CHILDREN = 200
 MAX_ENUM = 150
 MAX_RESULTS = 50
+MAX_CHILD_VALUES = 40
+MAX_FIELD_VALUES = 60
 
 # What people call a template -> the template id in the pack.
 TEMPLATE_ALIASES = {
@@ -61,11 +63,15 @@ def load_pack(path: Path) -> dict:
         return json.load(f)
 
 
+_UMLAUTS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
+
+
 def _words(text: str) -> list[str]:
-    """CamelCase, snake_case and plain text -> lower-case words."""
+    """CamelCase, snake_case and plain text -> lower-case words; ä, ö, ü, ß written as ae, oe, ue, ss, as the
+    German documentation of older schema versions does."""
     text = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text)
     text = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", text)
-    return [w for w in re.split(r"[^0-9A-Za-zÀ-ÿ]+", text.lower()) if w]
+    return [w for w in re.split(r"[^0-9A-Za-zÀ-ÿ]+", text.lower().translate(_UMLAUTS)) if w]
 
 
 # Places where the core model is repeated; a path through them is a second choice.
@@ -74,6 +80,15 @@ _DETOURS = ("/Subfunds/", "/Segments/", "/Benchmarks/", "/PositionsDecomposed/",
 STOPWORDS = set("""a an and are as at be by for from has have in is it its of on or the this to was with which
 der die das den dem des ein eine einer eines und oder ist sind von vom zu zum zur im in mit für auf bei als
 """.split())
+
+
+def _match(word: str, nwords: set[str], dwords: set[str]) -> int:
+    """How a query word matches a declaration: 3 a name word, 2 the start of one, 1 a documentation word."""
+    if word in nwords:
+        return 3
+    if len(word) > 3 and any(n.startswith(word) or word.startswith(n) and len(n) > 3 for n in nwords):
+        return 2
+    return 1 if word in dwords else 0
 
 
 def _detour(path: str) -> int:
@@ -102,6 +117,8 @@ class Knowledge:
         for f in pack["fields"]:
             self.fields_at.setdefault(f["path"], []).append(f)
         self.templates = pack["templates"]
+        # curated search synonyms: a query word -> words of element names and documentation
+        self.synonyms: dict[str, list[str]] = pack.get("synonyms", {})
         # curated core sources of template datapoints, by (template, code) and by core path
         self.sources_of: dict[tuple[str, str], list[dict]] = {}
         self.derived_from: dict[str, list[dict]] = {}
@@ -202,23 +219,25 @@ class Knowledge:
             return {"query": query, "results": [], "total": 0}
         q_join = "".join(q_words)
         under_prefix = self.normalise_path(under) if under else None
-        total_weight = sum(self._idf.get(w, self._idf_max) for w in q_words)
+        # each query word with its synonyms: the group counts once, with the best match, and more when several
+        # of its words match (Rücknahmepreis: redemption and price); weighted by the rarity of the word or, when
+        # the schema does not use it, of its most common synonym
+        q_groups = [[w] + [a for a in self.synonyms.get(w, []) if a != w] for w in q_words]
+        weights = [self._idf[g[0]] if g[0] in self._idf
+                   else min((self._idf[a] for a in g[1:] if a in self._idf), default=self._idf_max)
+                   for g in q_groups]
+        total_weight = sum(weights)
         scored = []
         for decl, lname, nwords, dwords in self._index:
             if under_prefix and not any(p == under_prefix or p.startswith(under_prefix + "/")
                                         for p in self.paths_of[decl]):
                 continue
             score = covered = 0.0
-            for w in q_words:
-                idf = self._idf.get(w, self._idf_max)
-                if w in nwords:
-                    score += 3 * idf
-                    covered += idf
-                elif len(w) > 3 and any(n.startswith(w) or w.startswith(n) and len(n) > 3 for n in nwords):
-                    score += 2 * idf
-                    covered += idf
-                elif w in dwords:
-                    score += idf
+            for group, idf in zip(q_groups, weights):
+                matches = [m for m in (_match(w, nwords, dwords) for w in group) if m]
+                factor = max(matches) + 0.5 * (len(matches) - 1) if matches else 0
+                if factor:
+                    score += factor * idf
                     covered += idf
             if score == 0:
                 continue
@@ -245,12 +264,15 @@ class Knowledge:
                 "path": canonical,
                 "places": sum(len(self.paths_of[d]) for _, d, _ in members),
                 **self._type_summary(e.get("type")),
-                "doc": self._doc(e, lang, 240),
+                "doc": self._doc(e, lang, 160),
                 "since": self._since(e),
                 "deprecated": e.get("deprecated"),
             }
             if len(members) > 1:
                 r["same_field_elsewhere"] = [c for _, _, c in members[1:6]]
+            elif r["places"] > 1:
+                r["other_places"] = sorted((p for p in self.paths_of[decl] if p != canonical),
+                                           key=lambda p: (_detour(p), p.count("/"), p))[:5]
             codes = sorted({f"{f['template']} {f['version']} {f['code']}".strip()
                             for _, d, _ in members for p in self.paths_of[d]
                             for f in self.fields_at.get(p, []) if f["kind"] == "field"})
@@ -345,8 +367,17 @@ class Knowledge:
         c = self.elements[decl]
         out = {"name": c["name"], **self._type_summary(c.get("type")), "min": c["min"], "max": c["max"],
                "required": c["required"], "since": self._since(c), "deprecated": c.get("deprecated") and True,
-               "choice": c.get("choice"), "doc": self._doc(c, lang, 120)}
+               "choice": c.get("choice"), "doc": self._doc(c, lang, 120),
+               "values": [v["value"] for v in enum] if 0 < len(enum := self._enumeration(c)) <= MAX_CHILD_VALUES
+               else None}
         return {k: v for k, v in out.items() if k in ("min", "max", "required") or v not in (None, [], False)}
+
+    def _enumeration(self, e: dict) -> list[dict]:
+        """The codes of an element of simple type or with simple content, else []."""
+        t = self.types.get(e.get("type") or "", {})
+        if t.get("kind") != "simple":
+            t = self.types.get(t.get("text") or "", {})
+        return t.get("enumeration") or []
 
     def _simple_details(self, type_name: str | None) -> dict:
         if not type_name:
@@ -415,6 +446,13 @@ class Knowledge:
             found = self.sources_of.get((f["template"], code[1:]), [])  # TPT up to V7 writes A46 for 46
         if found:
             out["core_sources"] = [{"paths": s["paths"], "how": s["how"]} for s in found]
+        decls = self.by_path.get(f["path"], [])
+        enum = self._enumeration(self.elements[decls[0]]) if decls else []
+        if enum:
+            out["values"] = [{"value": v["value"], **({"doc": _clip(v["doc"].get("en"), 80)} if v.get("doc") else {})}
+                             for v in enum[:MAX_FIELD_VALUES]]
+            if len(enum) > MAX_FIELD_VALUES:
+                out["values_total"] = len(enum)
         return out
 
     def template_id(self, template: str) -> str | None:
