@@ -99,7 +99,8 @@ def score(q: dict, answer: str) -> tuple[bool, list[str]]:
 
 def report(questions: dict, rows: list[dict]) -> str:
     by_id = {q["id"]: q for q in questions["questions"]}
-    conds = sorted({r["condition"] for r in rows}, key=["none", "files", "mcp"].index)
+    order = ["none", "files", "mcp", "fxt", "fxt+knowledge"]
+    conds = sorted({r["condition"] for r in rows}, key=lambda c: order.index(c) if c in order else len(order))
     for r in rows:
         r["ok"], r["missing"] = score(by_id[r["id"]], r["answer"]) if r["id"] in by_id else (False, ["unknown id"])
     out = [f"# FundsXML eval, schema {questions['schema_version']}", ""]

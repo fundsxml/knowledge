@@ -24,4 +24,24 @@ Every answer is kept in `results/<time>-<model>.jsonl` with turns, seconds and c
 as `.md`. Scoring is by pattern, so a correct answer worded unexpectedly can count as wrong: read the list of
 wrong answers in the report before drawing conclusions, and fix the pattern (not the answer) when it is too strict.
 
+## Local model through FreeXmlToolkit
+
+`run_local.py` asks a model on Ollama through `fxt-cli mcp` instead, to see what the knowledge tools add to
+FreeXmlToolkit's own XSD tools:
+
+| Condition | The model has |
+|---|---|
+| `none` | no tools |
+| `fxt` | the `fxt-cli mcp` tools without `fundsxml_*` (schema_describe, xpath, validate …) on the installed XSD |
+| `fxt+knowledge` | all `fxt-cli mcp` tools, including the `fundsxml_*` knowledge tools |
+
+```bash
+python3 evals/run_local.py --fxt "/path/fxt-cli" --schema-dir ~/.freeXmlToolkit/fundsxml/schema/4.2.12
+python3 evals/run_local.py ... --model qwen3:8b --per-category all     # all questions instead of the sample of 24
+```
+
+FreeXmlToolkit must have the FundsXML extension on and a knowledge pack for the schema version installed. On a
+CPU a run of 24 questions takes about four hours. First result (qwen3:8b, `results/20261203-095001-*`):
+none 2/24, fxt 5/24, fxt+knowledge 15/24.
+
 Add a question whenever an agent got something wrong in real work; that is what the set is for.
