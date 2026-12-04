@@ -134,6 +134,17 @@ class LookupTest(unittest.TestCase):
         self.assertEqual(d["similar_paths"], [FUND + "/FundDynamicData/Portfolios/Portfolio/Positions/Position/UniqueID"])
         self.assertFalse(self.k.describe(FUND + "/UniqueID")["found"])
 
+    def test_describe_searches_a_name_no_element_has(self):
+        # Portfolios/.../Position is a tail of a declared path; no element is called Security or EMT_V1_0
+        d = self.k.describe("/FundsXML4/Portfolios/Portfolio/Positions/Position/Security")
+        self.assertEqual(d["nearest_existing_path"], FUND + "/FundDynamicData/Portfolios/Portfolio/Positions/Position")
+        self.assertIn("UniqueID", d["children_of_nearest"])
+        d = self.k.describe("/FundsXML4/DirectReporting/EMT_V1_0")
+        self.assertEqual(d["nearest_existing_path"], "/FundsXML4/RegulatoryReportings/DirectReporting")
+        self.assertEqual(d["named_like"][0]["name"], "EMT")
+        self.assertIn("deprecated", d["named_like"][0])
+        self.assertNotIn("named_like", self.k.describe("/FundsXML4/Portfolio/Position/UniqueID"))
+
     def test_map_eet_range(self):
         r = self.k.map_field("EET", "31060", "1.1.3")
         self.assertEqual(r["within_ranges"][0]["label"], "Unadjusted_Gender_Pay_Gap")

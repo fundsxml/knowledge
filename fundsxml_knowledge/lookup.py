@@ -24,6 +24,7 @@ MAX_RESULTS = 50
 MAX_CHILD_VALUES = 40
 MAX_FIELD_VALUES = 60
 MAX_SIMILAR = 10
+MAX_NAMED = 5
 MAX_MEANING = 40
 
 # What people call a template -> the template id in the pack.
@@ -469,10 +470,15 @@ class Knowledge:
         p = self.normalise_path(path)
         parts = p.split("/")
         nearest = ROOT
-        for i in range(len(parts), 1, -1):
+        for i in range(len(parts), 2, -1):
+            # the longest declared start of the path, or the longest start that ends one declared element's paths
             cand = "/".join(parts[:i])
             if cand in self.by_path:
                 nearest = cand
+                break
+            found = self.resolve(cand)
+            if found and len({tuple(self.by_path[m]) for m in found}) == 1:
+                nearest = found[0]
                 break
         decl = self.by_path[nearest][0]
         t = self.types.get(self.elements[decl].get("type") or "", {})
@@ -485,7 +491,14 @@ class Knowledge:
             "children_of_nearest": [self.elements[c]["name"] for c in t.get("children", [])],
             **({"similar_paths": list(groups.values())[:MAX_SIMILAR]} if groups else {}),
             **({"similar_paths_total": len(groups)} if len(groups) > MAX_SIMILAR else {}),
+            **({"named_like": named} if not groups and len(parts) > 2
+               and (named := self._named_like(parts[-1])) else {}),
         }
+
+    def _named_like(self, name: str) -> list[dict]:
+        """Elements found by searching for the words of a name that no element has."""
+        return [{k: r[k] for k in ("name", "path", "deprecated") if k in r}
+                for r in self.find_element(name, limit=MAX_NAMED)["results"]]
 
     def _field(self, f: dict) -> dict:
         out = {"template": f["template"], "version": f["version"], "code": f["code"]}
