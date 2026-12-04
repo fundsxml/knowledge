@@ -46,6 +46,8 @@ none 2/24, fxt 5/24, fxt+knowledge 15/24. After synonyms, allowed values in `map
 (`results/20261203-141728-*`, fxt+knowledge only): 20/24. With a fallback in FXT's `schema_describe` that
 offers declared paths with the same ending (`results/20261203-202643-*`): 17/24. The model got the right paths
 but did not look them up, and changed which tool it called first on two questions: an 8B model's score moves by
-a few questions with small changes to the tool descriptions.
+a few questions with small changes to the tool descriptions. With a close guess described directly, `similar_paths` for far guesses and
+`value_meanings` (`results/20261204-001107-*`): 21/24; one of the three misses was the stale flattened XSD in
+the test home, the other two guessed a last name that no element has.
 
 Add a question whenever an agent got something wrong in real work; that is what the set is for.
