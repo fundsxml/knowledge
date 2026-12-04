@@ -447,8 +447,8 @@ class Knowledge:
         """For a path that does not exist: the declared paths that end in the same element name and contain the
         most of its other names in the same order, gaps allowed, and of those the ones with the fewest names of
         their own, shortest first. Names are compared without case, all but the last also with or without a plural
-        s. The flag says whether they are close: at least two names shared and no more names of their own than
-        shared ones. (False, []) when not even the last name is declared anywhere."""
+        s. The flag says whether they are close: at least two names shared, every name of the guess among them, and
+        no more names of their own than shared ones. (False, []) when not even the last name is declared anywhere."""
         names = [x.lower() for x in self.normalise_path(path).split("/")[2:]]
         if not names:
             return False, []
@@ -464,7 +464,7 @@ class Knowledge:
             elif rank == best:
                 found.append(x)
         shared, own = best[0], -best[1]
-        return shared >= 2 and own <= shared, sorted(found, key=lambda x: (x.count("/"), x))
+        return 2 <= shared == len(names) and own <= shared, sorted(found, key=lambda x: (x.count("/"), x))
 
     def _not_found(self, path: str, similar: list[str] | None = None) -> dict:
         p = self.normalise_path(path)

@@ -44,6 +44,7 @@ EXTRA = [
                   "lang": "en"}),
     ("describe", {"path": "/FundsXML4/DirectReporting/EMT_V1_0", "attribute": None, "lang": "en"}),
     ("describe", {"path": "Fund/Foo", "attribute": None, "lang": "en"}),
+    ("describe", {"path": POS + "/Prices/Price/NavPrice", "attribute": None, "lang": "en"}),
     ("guide", {"topic": None}),
     ("guide", {"topic": "look-through"}),
     ("guide", {"topic": "Dachfonds Durchschau"}),

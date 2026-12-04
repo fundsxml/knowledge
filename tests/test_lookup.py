@@ -134,6 +134,12 @@ class LookupTest(unittest.TestCase):
         self.assertEqual(d["similar_paths"], [FUND + "/FundDynamicData/Portfolios/Portfolio/Positions/Position/UniqueID"])
         self.assertFalse(self.k.describe(FUND + "/UniqueID")["found"])
 
+    def test_describe_does_not_resolve_a_guess_with_a_name_the_path_lacks(self):
+        # Position has no Prices: OtherPrices under Bond shares all names but one and is only offered
+        d = self.k.describe(FUND + "/FundDynamicData/Portfolios/Portfolio/Positions/Position/Prices/Price/NavPrice")
+        self.assertFalse(d["found"])
+        self.assertIn("Bond/OtherPrices/Price/NavPrice", d["similar_paths"][0])
+
     def test_describe_searches_a_name_no_element_has(self):
         # Portfolios/.../Position is a tail of a declared path; no element is called Security or EMT_V1_0
         d = self.k.describe("/FundsXML4/Portfolios/Portfolio/Positions/Position/Security")

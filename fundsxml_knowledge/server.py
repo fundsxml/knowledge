@@ -137,7 +137,7 @@ def create_server(packs: "Packs | Knowledge") -> MCPServer:
         what each code means.
         Give a full path from /FundsXML4 or a unique tail (Position/Future/InitialMargin,
         RedemptionAllowance/Period): you need not know the full path. 'attribute' (or a trailing /@name) describes an
-        attribute instead. A guessed path close to a real one (Bond/Issuer/LEI) describes the real one and says so
+        attribute instead. A guessed path whose names all occur, in order, in one element's path (Bond/Issuer/LEI) describes it and says so
         in requested_path; otherwise the nearest existing path (also found from a wrong start such as
         /FundsXML4/Portfolios/...), its children and similar_paths are returned, or, when no element has the
         last name, elements named_like it."""
