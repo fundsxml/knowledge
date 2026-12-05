@@ -51,6 +51,8 @@ a few questions with small changes to the tool descriptions. With a close guess 
 the test home, the other two guessed a last name that no element has. With elements `named_like` such a name, the nearest path found
 from a wrong start and the regenerated XSD (`results/20261204-161648-*`): 22/24. One miss came from a guess that was
 described although one of its names was not in the path it resolved to (`Position/Prices/Price/NavPrice` became
-`Position/Bond/OtherPrices/Price/NavPrice`).
+`Position/Bond/OtherPrices/Price/NavPrice`). With a guess resolved only when all its names are in the path
+(`results/20261205-082308-*`): 23/24. The NAV question passes with the right path offered among the similar
+paths after a wrong guess; the miss names `Currency` under `Fund` without writing out the path.
 
 Add a question whenever an agent got something wrong in real work; that is what the set is for.
