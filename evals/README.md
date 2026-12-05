@@ -53,6 +53,9 @@ from a wrong start and the regenerated XSD (`results/20261204-161648-*`): 22/24.
 described although one of its names was not in the path it resolved to (`Position/Prices/Price/NavPrice` became
 `Position/Bond/OtherPrices/Price/NavPrice`). With a guess resolved only when all its names are in the path
 (`results/20261205-082308-*`): 23/24. The NAV question passes with the right path offered among the similar
-paths after a wrong guess; the miss names `Currency` under `Fund` without writing out the path.
+paths after a wrong guess; the miss names `Currency` under `Fund` without writing out the path. The `fxt` condition again on the same build and XSD
+(`results/20261205-121213-*`): 7/24 (was 5/24). Without the knowledge tools the model finds no datapoint (0/4)
+and no place for a value (0/6); one miss came from an empty `attribute` argument that `schema_describe` took as an
+attribute name.
 
 Add a question whenever an agent got something wrong in real work; that is what the set is for.
